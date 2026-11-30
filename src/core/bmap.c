@@ -182,8 +182,11 @@ int bt_bmap_decode(const uint8_t *item, size_t item_size, bt_bmap *out) {
         T->w = 64u;
         T->h = 64u;
         T->pixels_rgba = (uint8_t *)malloc(64u * 64u * 4u);
+        T->indices = (uint8_t *)calloc(64u * 64u, 1u);
 
         int is_8bpp = (ttype == 1u || span >= 4096u);
+        T->default_pal_bank = pal_bank;
+        T->is_8bpp = (uint8_t)(is_8bpp ? 1u : 0u);
         uint32_t bank_base_4 = (uint32_t)pal_bank * 16u;
         uint32_t bank_base_8 = (uint32_t)pal_bank * 256u;
         uint32_t pmax = (out->pal_count > 0u) ? out->pal_count : 256u;
@@ -191,22 +194,35 @@ int bt_bmap_decode(const uint8_t *item, size_t item_size, bt_bmap *out) {
             const uint8_t *td = bum + doff;
             for (unsigned y = 0; y < 64u; ++y) {
                 for (unsigned x = 0; x < 64u; ++x) {
+                    uint8_t raw = 0u;
                     uint32_t idx = 0u;
                     if (is_8bpp) {
                         size_t o = (size_t)y * 64u + x;
-                        if (o < span) idx = (bank_base_8 + td[o]) % pmax;
+                        if (o < span) {
+                            raw = td[o];
+                            idx = (bank_base_8 + (uint32_t)raw) % pmax;
+                        }
                     } else {
                         size_t o = ((size_t)y * 64u + x) / 2u;
                         if (o < span) {
                             uint8_t byte = td[o];
-                            uint8_t nib = ((x & 1u) == 0) ? (uint8_t)(byte >> 4) : (uint8_t)(byte & 0x0Fu);
-                            idx = (bank_base_4 + nib) % pmax;
+                            raw = ((x & 1u) == 0u) ? (uint8_t)(byte >> 4) : (uint8_t)(byte & 0x0Fu);
+                            idx = (bank_base_4 + (uint32_t)raw) % pmax;
                         }
                     }
+                    if (T->indices) T->indices[(size_t)y * 64u + x] = raw;
                     const uint8_t *c = out->palette[idx];
                     uint8_t *dst = T->pixels_rgba + ((size_t)y * 64u + x) * 4u;
-                    dst[0] = c[0]; dst[1] = c[1]; dst[2] = c[2]; dst[3] = 255u;
-                    r_sum += c[0]; g_sum += c[1]; b_sum += c[2]; cnt++;
+                    dst[0] = c[0];
+                    dst[1] = c[1];
+                    dst[2] = c[2];
+                    dst[3] = (raw == 0u) ? 0u : 255u;
+                    if (raw != 0u) {
+                        r_sum += c[0];
+                        g_sum += c[1];
+                        b_sum += c[2];
+                        cnt++;
+                    }
                 }
             }
         }
@@ -233,6 +249,7 @@ void bt_bmap_free(bt_bmap *bm) {
     if (bm->textures) {
         for (uint32_t i = 0; i < bm->tex_count; ++i) {
             free(bm->textures[i].pixels_rgba);
+            free(bm->textures[i].indices);
         }
         free(bm->textures);
     }
@@ -364,7 +381,9 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
                            float x0, float y0, float z0, float u0, float v0,
                            float x1, float y1, float z1, float u1, float v1,
                            float x2, float y2, float z2, float u2, float v2,
-                           const bt_bmap_tex *tex, uint8_t shade) {
+                           const bt_bmap_tex *tex, uint8_t shade,
+                           const uint8_t (*palette)[4], uint32_t pal_count,
+                           uint8_t pal_bank) {
     float minxf = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
     float maxxf = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
     float minyf = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
@@ -409,10 +428,7 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
             if (iz <= 1e-6f) continue;
             float pz = 1.0f / iz;
             size_t pidx = (size_t)py * w + (size_t)px;
-            if (zbuf) {
-                if (pz >= zbuf[pidx]) continue;
-                zbuf[pidx] = pz;
-            }
+            if (zbuf && pz >= zbuf[pidx]) continue;
 
             uint8_t r, g, b;
             if (tw > 0 && th > 0) {
@@ -422,10 +438,22 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
                 int ivi = (int)(vf * (float)th_mask + 0.5f);
                 if (iui < 0) iui = 0; else if ((unsigned)iui > tw_mask) iui = (int)tw_mask;
                 if (ivi < 0) ivi = 0; else if ((unsigned)ivi > th_mask) ivi = (int)th_mask;
-                const uint8_t *tp = tex->pixels_rgba + ((size_t)(unsigned)ivi * tw + (unsigned)iui) * 4u;
-                r = (uint8_t)(((unsigned)tp[0] * shade) >> 8);
-                g = (uint8_t)(((unsigned)tp[1] * shade) >> 8);
-                b = (uint8_t)(((unsigned)tp[2] * shade) >> 8);
+                size_t tofs = (size_t)(unsigned)ivi * tw + (unsigned)iui;
+                if (palette && pal_count > 0u && tex->indices) {
+                    uint8_t raw = tex->indices[tofs];
+                    if (raw == 0u) continue;
+                    uint32_t base = (uint32_t)pal_bank * (tex->is_8bpp ? 256u : 16u);
+                    const uint8_t *c = palette[(base + (uint32_t)raw) % pal_count];
+                    r = (uint8_t)(((unsigned)c[0] * shade) >> 8);
+                    g = (uint8_t)(((unsigned)c[1] * shade) >> 8);
+                    b = (uint8_t)(((unsigned)c[2] * shade) >> 8);
+                } else {
+                    const uint8_t *tp = tex->pixels_rgba + tofs * 4u;
+                    if (tp[3] == 0u) continue;
+                    r = (uint8_t)(((unsigned)tp[0] * shade) >> 8);
+                    g = (uint8_t)(((unsigned)tp[1] * shade) >> 8);
+                    b = (uint8_t)(((unsigned)tp[2] * shade) >> 8);
+                }
             } else if (tex) {
                 r = (uint8_t)(((unsigned)tex->avg_rgba[0] * shade) >> 8);
                 g = (uint8_t)(((unsigned)tex->avg_rgba[1] * shade) >> 8);
@@ -433,6 +461,7 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
             } else {
                 r = shade; g = (uint8_t)(shade * 3 / 4); b = (uint8_t)(shade / 2);
             }
+            if (zbuf) zbuf[pidx] = pz;
             uint8_t *dst = fb + pidx * 4u;
             dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = 255u;
         }
@@ -446,6 +475,8 @@ typedef struct {
 static void draw_clipped_tri_z(const bmap_clip_vert tri[3],
                                const bt_bmap_camera *cam,
                                const bt_bmap_tex *tex, uint8_t shade,
+                               const uint8_t (*palette)[4], uint32_t pal_count,
+                               uint8_t pal_bank,
                                uint8_t *fb_rgba, float *zbuf,
                                unsigned fb_w, unsigned fb_h) {
     const float near_z = 16.0f;
@@ -492,16 +523,17 @@ static void draw_clipped_tri_z(const bmap_clip_vert tri[3],
                        sx[0], sy[0], sz[0], poly[0].u, poly[0].v,
                        sx[i], sy[i], sz[i], poly[i].u, poly[i].v,
                        sx[i + 1], sy[i + 1], sz[i + 1], poly[i + 1].u, poly[i + 1].v,
-                       tex, shade);
+                       tex, shade, palette, pal_count, pal_bank);
     }
 }
 
-void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
-                         const bt_bmap_quad *q,
-                         const bt_bmap_tex *textures, uint32_t tex_count,
-                         const bt_bmap_camera *cam,
-                         float ox, float oy, float oz,
-                         uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
+static void bmap_draw_quad_pal_z(const bt_bmap_vert *verts, uint32_t vert_count,
+                               const bt_bmap_quad *q,
+                               const bt_bmap_tex *textures, uint32_t tex_count,
+                               const uint8_t (*palette)[4], uint32_t pal_count,
+                               const bt_bmap_camera *cam,
+                               float ox, float oy, float oz,
+                               uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
     if (!verts || !q || !cam || !fb_rgba) return;
     if (q->v[0] >= vert_count || q->v[1] >= vert_count ||
         q->v[2] >= vert_count || q->v[3] >= vert_count) {
@@ -540,11 +572,12 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
     if (sh > 255) sh = 255;
     uint8_t shade = (uint8_t)sh;
     const bt_bmap_tex *tex = (textures && q->tex_id < tex_count) ? &textures[q->tex_id] : NULL;
+    uint8_t pal_bank = (uint8_t)(q->flags & 0x7Fu);
 
     bmap_clip_vert t0[3] = { qv[0], qv[1], qv[2] };
     bmap_clip_vert t1[3] = { qv[0], qv[2], qv[3] };
-    draw_clipped_tri_z(t0, cam, tex, shade, fb_rgba, zbuf, fb_w, fb_h);
-    draw_clipped_tri_z(t1, cam, tex, shade, fb_rgba, zbuf, fb_w, fb_h);
+    draw_clipped_tri_z(t0, cam, tex, shade, palette, pal_count, pal_bank, fb_rgba, zbuf, fb_w, fb_h);
+    draw_clipped_tri_z(t1, cam, tex, shade, palette, pal_count, pal_bank, fb_rgba, zbuf, fb_w, fb_h);
 
     if (cam->wireframe) {
         float sx[4], sy[4], sz[4];
@@ -564,6 +597,16 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
             }
         }
     }
+}
+
+void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
+                         const bt_bmap_quad *q,
+                         const bt_bmap_tex *textures, uint32_t tex_count,
+                         const bt_bmap_camera *cam,
+                         float ox, float oy, float oz,
+                         uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
+    bmap_draw_quad_pal_z(verts, vert_count, q, textures, tex_count, NULL, 0u,
+                         cam, ox, oy, oz, fb_rgba, zbuf, fb_w, fb_h);
 }
 
 void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
@@ -606,9 +649,10 @@ void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
                             continue;
                         }
                     }
-                    bt_bmap_draw_quad_z(bm->verts, bm->vert_count, q,
-                                        bm->textures, bm->tex_count, cam,
-                                        0.0f, 0.0f, 0.0f, fb_rgba, zbuf, fb_w, fb_h);
+                    bmap_draw_quad_pal_z(bm->verts, bm->vert_count, q,
+                                         bm->textures, bm->tex_count,
+                                         bm->palette, bm->pal_count, cam,
+                                         0.0f, 0.0f, 0.0f, fb_rgba, zbuf, fb_w, fb_h);
                     if ((q->flags & 0x80u) != 0) break;
                 }
             }
@@ -617,9 +661,10 @@ void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
     }
 
     for (uint32_t i = 0; i < bm->quad_count; ++i) {
-        bt_bmap_draw_quad_z(bm->verts, bm->vert_count, &bm->quads[i],
-                            bm->textures, bm->tex_count, cam,
-                            0.0f, 0.0f, 0.0f, fb_rgba, zbuf, fb_w, fb_h);
+        bmap_draw_quad_pal_z(bm->verts, bm->vert_count, &bm->quads[i],
+                             bm->textures, bm->tex_count,
+                             bm->palette, bm->pal_count, cam,
+                             0.0f, 0.0f, 0.0f, fb_rgba, zbuf, fb_w, fb_h);
     }
 }
 

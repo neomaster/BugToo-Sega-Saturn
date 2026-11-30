@@ -151,3 +151,24 @@
   - Rebuild limpo MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `325.632` B, SHA-256 `23DE5E20090BE304405EBD8527E3214697002DBE7822809E8086EAC454E4E5E5`).
   - **13/13 CTest aprovados** em `4,62 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 sfx=454 score=1000`).
   - Auditoria REA PE v7 (`docs/rea-bugtoo-pe-imports-v7.json`, `ev_c4e21f3367602942e0c902647f1a1a856b9d4a96eae3395d7111cecd56b6747e`): **zero drift** (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).
+
+---
+
+## §12 — Sprint 2: Refinos Marco C (Grok Bot), Mixer Polifônico 8 Vozes WinMM (Grok CLI — Marco E), Captura 6 Mundos (Marco F) e Transparência Color-Key VDP1 + Paleta Por Quad
+
+- **Refinos Marco C (Grok Bot)**:
+  - `src/core/duck_avi.c`: clamp do preditor luma/croma TM1 ampliado para `[0, 255]`, guarda `us_per_frame > 1000000u` e garantia de `44100u` para AVIs DK3 (`0x0062`).
+  - `src/core/sndd_pcm.c`: guarda contra ponteiro nulo `if (!lay) return k_neutral;` e limpeza de contadores em `ton_sample_rate_from_layer`.
+  - `tests/test_bmap_sprite.c` e `tests/test_duck_avi.c`: liberação garantida com `bt_sndd_free(&sndd)` nos caminhos de erro e asserções explícitas para PCM, faixa `[8000, 44100]` Hz, `us_per_frame > 0u`, `pcm_rate == 44100u` e presença de PCM estéreo.
+- **Marco E — Mixer Polifônico WinMM de 8 Vozes (delegado ao Grok CLI, `task-1023`, `src/platform/host_audio.h/.c`)**:
+  - Substituída a abertura de thread + `waveOutOpen` por SFX por um mixer de software persistente de **8 vozes** em `44100` Hz estéreo 16-bit sobre `waveOutOpen`, com inicialização preguiçosa (*lazy init* apenas quando não mutado), `CRITICAL_SECTION` + máquina de estados atômica e `g_sfx_play_users`, buffer máximo de `65536` amostras/voz (falas completas sem truncamento em 16k), resampling linear em ponto fixo `16.16`, *voice-stealing* do slot mais antigo, envelope linear de ataque/release de 32 amostras e `bt_audio_shutdown_sfx()`.
+- **Marco F — Captura Visual nos 6 Mundos (`src/tools/bugtoo.c`)**:
+  - Encerramento limpo do mixer SFX via `bt_audio_shutdown_sfx()` nos dois pontos de saída (`--check` e janela principal) e loop de captura `world1_desert.bmp` .. `world6_psych.bmp` avançando até `mode == BT_MODE_PLAYING && sf >= 12` em `--capture-dir`.
+- **Correção VDP1 `SPD=0` Color-Key `0` e Paleta Por Quad (`src/core/bmap.h`, `src/core/bmap.c`, `tests/test_bmap_sprite.c`)**:
+  - A inspeção visual das 6 capturas PNG revelou recortes opacos (azul/preto/magenta) sobre tumbas, tendas e arcos em `HAUNTED1`, `KARNIV1`, `SPACE1` e `PSYCH1`. Conferência direta em `0.BIN` (`FUN_06006b4c @ 0x06006B4C`) confirmou que `CMDPMOD` (`0x18A0` / `0x0888`) mantém o bit `SPD` (`0x0040`) zerado (índice `0` sempre transparente no hardware VDP1) e que `CMDCOLR` seleciona o banco de paleta por quad (`q->flags & 0x7F`).
+  - Passou-se a armazenar `indices` (64×64 brutos), marcar `raw == 0` com `alpha = 0` sem contaminar `avg_rgba`, usar `q->flags & 0x7F` no `bt_bmap_render_z`, e testar transparência **antes** de atualizar `zbuf[pidx]` em `fill_tri_tex_z`. Teste sintético + verificação em `HAUNTED1.BFF` adicionados em `tests/test_bmap_sprite.c`.
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `330.752` B, SHA-256 `371C0674649FF33D4099052C88BA88475F90E96D69E1BECA8F34823F97C93AB6`).
+  - **13/13 CTest aprovados** em `2,68 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute --save-dir build-static\check_save --capture-dir build-static\captures` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=1 sprites=35 sfx=454 duckplay=1 apc=1 actr=1 score=1000`).
+  - Todas as **6 capturas PNG** (`world1_desert.png` .. `world6_psych.png`) reinspecionadas visualmente sem nenhum recorte chroma-key opaco.
+  - Auditoria REA PE v8 (`docs/rea-bugtoo-pe-imports-v8.json`, `ev_887b4696321a9898cef4daecb6972c564c6a411a49ebda6044f78371b051fd98`): `4` DLLs, `122` imports (`+1` referente à `CRITICAL_SECTION` do mixer SFX), `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`.

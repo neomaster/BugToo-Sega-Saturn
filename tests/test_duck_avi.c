@@ -33,6 +33,7 @@ int main(void) {
     }
     free(dp_raw);
 
+    /* INTRO2.AVI + world intros (no BUG1.AVI on disc; RUINS/HAUNT cover Duck family) */
     static const char *const k_avis[] = { "/INTRO2.AVI", "/RUINS.AVI", "/HAUNT.AVI" };
     for (size_t i = 0; i < sizeof(k_avis) / sizeof(k_avis[0]); ++i) {
         size_t sz = 0;
@@ -52,11 +53,22 @@ int main(void) {
             free(buf);
             return 1;
         }
-        /* A/V sync: positive frame duration, DK3 stereo @ 44.1 kHz, non-silent PCM */
-        if (avi.us_per_frame == 0u || avi.pcm_rate != 44100u || avi.pcm_channels != 2u ||
-            !avi.pcm || avi.pcm_samples < 2u) {
-            fprintf(stderr, "A/V sync invalid on %s (uspf=%u rate=%u ch=%u pcm=%zu)\n",
-                    k_avis[i], avi.us_per_frame, avi.pcm_rate, avi.pcm_channels, avi.pcm_samples);
+        /* Explicit A/V sync: us_per_frame > 0, pcm_rate == 44100, stereo PCM present */
+        if (!(avi.us_per_frame > 0u)) {
+            fprintf(stderr, "us_per_frame not > 0 on %s\n", k_avis[i]);
+            bt_duck_avi_close(&avi);
+            free(buf);
+            return 1;
+        }
+        if (avi.pcm_rate != 44100u) {
+            fprintf(stderr, "pcm_rate != 44100 on %s (got %u)\n", k_avis[i], avi.pcm_rate);
+            bt_duck_avi_close(&avi);
+            free(buf);
+            return 1;
+        }
+        if (avi.pcm_channels != 2u || !avi.pcm || avi.pcm_samples < 2u) {
+            fprintf(stderr, "stereo PCM missing on %s (ch=%u pcm=%p samples=%zu)\n",
+                    k_avis[i], avi.pcm_channels, (void *)avi.pcm, avi.pcm_samples);
             bt_duck_avi_close(&avi);
             free(buf);
             return 1;
@@ -82,7 +94,7 @@ int main(void) {
             free(buf);
             return 1;
         }
-        /* Decoded RGB must contain live pixels after TM1 step */
+        /* Decoded RGB pixels must be non-null after TM1 (intra + delta frames) */
         {
             int rgb_nonzero = 0;
             if (avi.frame_rgb && avi.frame_rgb_size > 0) {

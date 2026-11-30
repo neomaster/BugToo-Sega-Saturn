@@ -42,7 +42,10 @@ typedef struct {
 
 typedef struct {
     uint8_t avg_rgba[4];
-    uint8_t *pixels_rgba; /* 64x64 RGBA texture */
+    uint8_t *pixels_rgba; /* 64x64 RGBA texture (default pal_bank, raw index 0 -> alpha=0) */
+    uint8_t *indices;     /* 64x64 raw palette indices (0 = Saturn VDP1 transparent color-key) */
+    uint16_t default_pal_bank;
+    uint8_t is_8bpp;
     unsigned w, h;
 } bt_bmap_tex;
 

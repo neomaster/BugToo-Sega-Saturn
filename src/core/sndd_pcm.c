@@ -23,22 +23,29 @@ static int is_valid_ton_header(const uint8_t *ton, size_t ton_size) {
 }
 
 /*
- * SCSP .TON layer[24..25]: when lay[24]==0xE0, lay[25] is the MIDI base note.
- * Neutral notes 0x50/0x54 (and unmapped/out-of-range) map to 11025 Hz.
- * Other notes in [0x24..0x6C] scale from 0x50 by 2^(semis/12), clamped to
- * [8000, 44100]. Uses integer 2^(1/12) ≈ 105946/100000 (no libm).
+ * SCSP .TON 32-byte layer descriptor: lay[24]/lay[25] carry pitch metadata.
+ * When lay[24]==0xE0, lay[25] is the MIDI base note (typical 0x3C..0x54 / 60..84).
+ * Neutral notes 0x50/0x54 and unmapped/out-of-range values → 11025 Hz.
+ * Notes in [0x24..0x6C] scale from 0x50 by 2^(semitones/12), then clamp to
+ * [8000, 44100]. Integer approx 2^(1/12) ≈ 105946/100000 (no libm).
  */
 static unsigned ton_sample_rate_from_layer(const uint8_t *lay) {
-    unsigned rate = 11025u;
+    const unsigned k_neutral = 11025u;
+    if (!lay) return k_neutral;
+
+    unsigned rate = k_neutral;
     if (lay[24] == 0xE0u) {
-        unsigned note = lay[25];
+        unsigned note = (unsigned)lay[25];
+        /* Neutrals and out-of-band stay at 11025 Hz */
         if (note >= 0x24u && note <= 0x6Cu && note != 0x50u && note != 0x54u) {
-            int semis = (int)note - 0x50;
-            unsigned long long r = 11025ull;
+            int semis = (int)note - (int)0x50;
+            unsigned long long r = (unsigned long long)k_neutral;
             if (semis > 0) {
-                while (semis-- > 0) r = (r * 105946ull) / 100000ull;
+                int n = semis;
+                while (n-- > 0) r = (r * 105946ull) / 100000ull;
             } else {
-                while (semis++ < 0) r = (r * 100000ull) / 105946ull;
+                int n = semis;
+                while (n++ < 0) r = (r * 100000ull) / 105946ull;
             }
             if (r < 8000ull) rate = 8000u;
             else if (r > 44100ull) rate = 44100u;

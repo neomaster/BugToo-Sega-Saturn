@@ -14,5 +14,6 @@ void bt_audio_set_volume(unsigned level);
 void bt_audio_set_muted(int muted);
 void bt_audio_set_stereo(int on);
 int  bt_audio_play_pcm8(const int8_t *pcm, size_t length, unsigned rate);
+void bt_audio_shutdown_sfx(void);
 
 #endif

@@ -386,8 +386,34 @@ int main(int argc, char **argv) {
         int ok = (game->stages_loaded >= 3u && game->stages_cleared >= 1u &&
                   game->avis_played >= 1u && game->bmaps_decoded >= 1u &&
                   game->sprites_decoded >= 10u && game->duck_tables.from_duckplay == 1);
+        if (ok && capture_dir[0]) {
+            static const struct { int id; const char *slug; } k_worlds[6] = {
+                {  1, "world1_desert"  },
+                { 10, "world2_haunted" },
+                { 27, "world3_karniv"  },
+                { 34, "world4_water"   },
+                { 15, "world5_space"   },
+                { 47, "world6_psych"   }
+            };
+            game->autoplay = 0;
+            for (int wi = 0; wi < 6; ++wi) {
+                if (bt_game_load_level(game, k_worlds[wi].id) != 0) {
+                    ok = 0;
+                    break;
+                }
+                for (int sf = 0; sf < 48; ++sf) {
+                    bt_game_step(game, (sf == 1) ? BT_PAD_A : 0u);
+                    bt_game_render(game);
+                    if (game->mode == BT_MODE_PLAYING && sf >= 12) break;
+                }
+                char wpath[1152];
+                snprintf(wpath, sizeof(wpath), "%s\\%s.bmp", capture_dir, k_worlds[wi].slug);
+                save_bmp_rgba(wpath, game->fb, BT_FB_W, BT_FB_H);
+            }
+        }
         bt_game_shutdown(game);
         bt_audio_stop(actx.active_stream);
+        bt_audio_shutdown_sfx();
         free(game);
         cd_close(&cd);
         return ok ? 0 : 1;
@@ -454,6 +480,7 @@ int main(int argc, char **argv) {
 
     bt_game_shutdown(game);
     bt_audio_stop(actx.active_stream);
+    bt_audio_shutdown_sfx();
     free(game);
     cd_close(&cd);
     return 0;

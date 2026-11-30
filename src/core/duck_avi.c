@@ -223,10 +223,12 @@ static void decode_tm1_frame(bt_duck_avi *avi, const uint8_t *data, uint32_t siz
             int cbd = cdt[(b0 >> 3) & 7u];
             int crd = cdt[b1 & 7u];
             if (use_fat) { yd0 >>= 1; yd1 >>= 1; cbd >>= 1; crd >>= 1; }
-            y_pred  = clamp_int(y_pred  + yd0, 16, 240);
-            cb_pred = clamp_int(cb_pred + cbd, 16, 240);
-            cr_pred = clamp_int(cr_pred + crd, 16, 240);
-            int y2  = clamp_int(y_pred  + yd1, 16, 240);
+            /* Luma/chroma predictors: full 8-bit saturate (TM1 / SoftDuck style) */
+            y_pred  = clamp_int(y_pred  + yd0, 0, 255);
+            cb_pred = clamp_int(cb_pred + cbd, 0, 255);
+            cr_pred = clamp_int(cr_pred + crd, 0, 255);
+            int y2  = clamp_int(y_pred  + yd1, 0, 255);
+            /* hdr[1] bit0 marks interframe (odd Duck TM1 compression types) */
             int is_delta = ((hdr[1] & 1u) != 0u) && (avi->frames_decoded > 0u);
 
             for (unsigned py = 0; py < bh && by + py < h; ++py) {
@@ -240,7 +242,7 @@ static void decode_tm1_frame(bt_duck_avi *avi, const uint8_t *data, uint32_t siz
                     int b = clamp_int(yy + ((cb * 454) >> 8), 0, 255);
                     uint8_t *dst = avi->frame_rgb + ((size_t)(by + py) * w + (bx + px)) * 3u;
                     if (is_delta) {
-                        /* Interframe: temporal blend with prior RGB, clamped */
+                        /* Interframe: temporal blend with prior RGB, then clamp */
                         dst[0] = (uint8_t)clamp_int(((int)dst[0] + r) >> 1, 0, 255);
                         dst[1] = (uint8_t)clamp_int(((int)dst[1] + g) >> 1, 0, 255);
                         dst[2] = (uint8_t)clamp_int(((int)dst[2] + b) >> 1, 0, 255);
@@ -365,10 +367,17 @@ int bt_duck_avi_open_tables(bt_duck_avi *avi, const uint8_t *blob, size_t blob_s
         return -1;
     }
 
-    /* Sanitize A/V sync fields after hdrl parse (INTRO2/BUG-family AVIs @ 15 fps / 44.1 kHz) */
-    if (avi->us_per_frame == 0u) avi->us_per_frame = 66667u;
-    if (avi->pcm_rate == 0u) avi->pcm_rate = 44100u;
-    if (avi->pcm_channels == 0u) avi->pcm_channels = 2u;
+    /* Sanitize A/V sync after hdrl parse (INTRO2 / Duck-family @ ~15 fps / 44.1 kHz) */
+    if (avi->us_per_frame == 0u || avi->us_per_frame > 1000000u)
+        avi->us_per_frame = 66667u;
+    if (avi->audio_tag == 0x0062u) {
+        /* Saturn DK3 Duck AVIs are always stereo 44100 Hz */
+        avi->pcm_rate = 44100u;
+        if (avi->pcm_channels == 0u) avi->pcm_channels = 2u;
+    } else {
+        if (avi->pcm_rate == 0u) avi->pcm_rate = 44100u;
+        if (avi->pcm_channels == 0u) avi->pcm_channels = 2u;
+    }
 
     avi->rgba = (uint8_t *)calloc(BT_FB_W * BT_FB_H, 4u);
     avi->frame_rgb_size = (size_t)avi->width * avi->height * 3u;
