@@ -1,0 +1,462 @@
+# Bug Too! (USA, MK-81040 V1.000) — 0.BIN Ghidra SH-2 Analysis
+Functions discovered: 659
+
+====================================================================
+FUNCTION _start [entry_06004000] @ 06004000 (size=1)
+====================================================================
+
+void _start(void)
+
+{
+  undefined1 *puVar1;
+  code *pcVar2;
+  undefined1 *puVar3;
+  int iVar4;
+  undefined1 *puVar5;
+  undefined1 *puVar6;
+  undefined4 in_pr;
+  
+  iVar4 = iRam0600403c;
+  puVar6 = (undefined1 *)(iRam06004048 + -1);
+  puVar5 = puRam06004044;
+  pcVar2 = pcRam06004040;
+  puVar3 = puRam06004044;
+  while (puVar1 = puVar5, pcRam06004040 = pcVar2, puVar3 < puVar6) {
+    *puVar1 = 0;
+    puVar5 = puVar1 + 1;
+    pcVar2 = pcRam06004040;
+    puVar3 = puVar1;
+  }
+  *(undefined4 *)(iVar4 + -4) = in_pr;
+  (*pcVar2)();
+  do {
+                    /* WARNING: Do nothing block with infinite loop */
+  } while( true );
+}
+
+
+
+[STRING] "ERROR: UNKNOWN CHUNK IN BFF" @ 0x06016914
+  xref from 06016b52 in (no func)
+  xref from 06016be4 in (no func)
+  ptr32 @ 06016be4 in (data/table)
+    -> used at 06016b52 in (no func)
+
+[STRING] "CHEAT SCREEN" @ 0x0601465C
+  xref from 06014770 in FUN_060146c8@060146c8
+====================================================================
+FUNCTION FUN_060146c8 [ref:CHEAT SCREEN] @ 060146c8 (size=1214)
+====================================================================
+
+void FUN_060146c8(void)
+
+{
+  bool bVar1;
+  code *pcVar2;
+  int iVar3;
+  undefined *puVar4;
+  undefined *puVar5;
+  int iVar6;
+  uint uVar7;
+  undefined1 uVar8;
+  int *piVar9;
+  undefined2 *puVar10;
+  undefined1 auStack_70 [80];
+  undefined4 local_20;
+  undefined4 local_1c;
+  undefined2 local_18;
+  undefined2 auStack_16 [3];
+  
+  iVar6 = DAT_06014804;
+  uVar7 = 1;
+  do {
+    bVar1 = uVar7 <= DAT_06014800;
+    uVar7 = uVar7 + 1;
+  } while (bVar1);
+  *(undefined4 *)(DAT_06014804 + DAT_060147f2) = 0;
+  *(undefined4 *)(iVar6 + DAT_060147f4) = 1;
+  (*(code *)PTR_FUN_06014808)();
+  iVar3 = DAT_06014818;
+  iVar6 = *(int *)(iVar6 + 0x20);
+  if (iVar6 == 1) {
+    local_20 = *(undefined4 *)PTR_s_maggot_dog_06014810;
+    local_1c = *(undefined4 *)(PTR_s_maggot_dog_06014810 + 4);
+    local_18 = *(undefined2 *)(PTR_s_maggot_dog_06014810 + 8);
+    puVar10 = auStack_16;
+    uVar8 = PTR_s_maggot_dog_06014810[10];
+LAB_0601475e:
+    *(undefined1 *)puVar10 = uVar8;
+  }
+  else if (iVar6 < 2) {
+    if (iVar6 == 0) {
+      local_20 = *(undefined4 *)PTR_DAT_0601480c;
+    }
+  }
+  else if (iVar6 == 2) {
+    local_20 = *(undefined4 *)PTR_s_superfly_06014814;
+    local_1c = *(undefined4 *)(PTR_s_superfly_06014814 + 4);
+    puVar10 = &local_18;
+    uVar8 = PTR_s_superfly_06014814[8];
+    goto LAB_0601475e;
+  }
+  *(undefined2 *)(DAT_06014818 + 0x10) = DAT_060147f6;
+  *(undefined2 *)(iVar3 + 0x14) = DAT_060147f8;
+  puVar4 = PTR_FUN_06014820;
+  (*(code *)PTR_FUN_06014820)(PTR_s_CHEAT_SCREEN_0601481c,0x68,0x50);
+  puVar5 = PTR_FUN_06014830;
+  (*(code *)PTR_FUN_06014830)
+            (auStack_70,PTR_s_LEVEL___d____s_0601482c,*(int *)PTR_DAT_06014824,
+             **(undefined4 **)(PTR_PTR_06014828 + *(int *)PTR_DAT_06014824 * 4));
+  (*(code *)puVar4)(auStack_70,0x40,0x60);
+  (*(code *)puVar5)(auStack_70,PTR_s_HERO___s_06014834,&local_20);
+  (*(code *)puVar4)(auStack_70,0x40,0x70);
+  (*(code *)puVar5)(auStack_70,PTR_s_SOUND_TEST___d____d_06014840,*(undefined4 *)PTR_DAT_0601483c,
+                    *(undefined4 *)PTR_DAT_06014838);
+  (*(code *)puVar4)(auStack_70,0x40,(int)DAT_060147fa);
+  (*(code *)puVar5)(auStack_70,PTR_s_MUSIC_TEST___d_06014848,*(undefined4 *)PTR_DAT_06014844);
+  (*(code *)puVar4)(auStack_70,0x40,(int)DAT_060147f2);
+  (*(code *)puVar5)(auStack_70,PTR_s_FLY_CHEAT__0601484c);
+  (*(code *)puVar4)(auStack_70,0x40,(int)DAT_060147fc);
+  if (*DAT_06014850 == 0) {
+    (*(code *)PTR_FUN_06014990)(auStack_70,PTR_DAT_0601498c);
+  }
+  else {
+    (*(code *)puVar5)(auStack_70,PTR_DAT_06014854);
+  }
+  puVar4 = PTR_FUN_06014994;
+  (*(code *)PTR_FUN_06014994)(auStack_70,(int)DAT_06014980,(int)DAT_0601497e);
+  (*(code *)puVar4)(PTR_DAT_0601499c,0x30,*(int *)PTR_DAT_06014998 * 0x10 + 0x60);
+  puVar4 = PTR_DAT_060149a0;
+  if ((*(ushort *)PTR_DAT_060149a0 & DAT_06014982) != 0) {
+    *DAT_060149a4 = 1;
+    *DAT_060149a8 = *(undefined4 *)PTR_DAT_060149ac;
+    *(undefined2 *)puVar4 = 0;
+    *(undefined4 *)PTR_DAT_060149b0 = 0x1e;
+  }
+  puVar4 = PTR_DAT_060149b4;
+  iVar6 = *(int *)PTR_DAT_060149b4;
+  *(int *)PTR_DAT_060149b4 = iVar6 + 1;
+  if (iVar6 + 1 != 4) goto LAB_06014b7e;
+  *(undefined4 *)puVar4 = 0;
+  puVar4 = PTR_DAT_06014998;
+  if (((*(ushort *)PTR_DAT_060149a0 & DAT_06014984) != 0) &&
+     (iVar6 = *(int *)PTR_DAT_06014998, *(int *)PTR_DAT_06014998 = iVar6 + -1, iVar6 + -1 < 0)) {
+    *(undefined4 *)puVar4 = 4;
+  }
+  puVar4 = PTR_DAT_06014998;
+  if (((*(ushort *)PTR_DAT_060149a0 & DAT_06014986) != 0) &&
+     (iVar6 = *(int *)PTR_DAT_06014998, *(int *)PTR_DAT_06014998 = iVar6 + 1, 4 < iVar6 + 1)) {
+    *(undefined4 *)puVar4 = 0;
+  }
+  if (*(int *)PTR_DAT_06014998 == 0) {
+    do {
+      if ((*(ushort *)PTR_DAT_060149a0 & DAT_06014988) != 0) {
+        *(int *)PTR_DAT_060149ac = *(int *)PTR_DAT_060149ac + -1;
+      }
+      if (((int)*(short *)PTR_DAT_060149a0 & DAT_060149b8) != 0) {
+        *(int *)PTR_DAT_060149ac = *(int *)PTR_DAT_060149ac + 1;
+      }
+      if (0x48 < *(int *)PTR_DAT_060149ac) {
+        *(undefined4 *)PTR_DAT_060149ac = 1;
+      }
+      if (*(int *)PTR_DAT_060149ac < 1) {
+        *(undefined4 *)PTR_DAT_060149ac = 0x48;
+      }
+      iVar6 = (*(code *)PTR_FUN_060149bc)(*(undefined4 *)PTR_DAT_060149ac);
+    } while ((iVar6 != 0) && (((int)*(short *)PTR_DAT_060149a0 & DAT_060149c0) != 0));
+  }
+  if (*(int *)PTR_DAT_06014998 == 1) {
+    if ((*(ushort *)PTR_DAT_060149a0 & DAT_06014988) != 0) {
+      *(int *)(DAT_060149c4 + 0x20) = *(int *)(DAT_060149c4 + 0x20) + -1;
+    }
+    if (((int)*(short *)PTR_DAT_060149a0 & DAT_060149b8) != 0) {
+      *(int *)(DAT_060149c4 + 0x20) = *(int *)(DAT_060149c4 + 0x20) + 1;
+    }
+    iVar6 = *DAT_06014aac;
+    if (iVar6 == -1) {
+      *DAT_06014aac = 2;
+      iVar6 = *DAT_06014aac;
+    }
+    if (iVar6 == 3) {
+      *DAT_06014aac = 0;
+    }
+  }
+  if (*(int *)PTR_DAT_06014ab0 == 2) {
+    if ((*(ushort *)PTR_DAT_06014ab4 & DAT_06014aa4) != 0) {
+      *(int *)PTR_DAT_06014ab8 = *(int *)PTR_DAT_06014ab8 + -1;
+      *(undefined4 *)PTR_DAT_06014abc = 0;
+    }
+    if (((int)*(short *)PTR_DAT_06014ab4 & DAT_06014ac0) != 0) {
+      *(int *)PTR_DAT_06014ab8 = *(int *)PTR_DAT_06014ab8 + 1;
+      *(undefined4 *)PTR_DAT_06014abc = 0;
+    }
+    if (*(int *)PTR_DAT_06014ab8 < 0) {
+      *(undefined4 *)PTR_DAT_06014ab8 = 0x66;
+    }
+    if (0x66 < *(int *)PTR_DAT_06014ab8) {
+      *(undefined4 *)PTR_DAT_06014ab8 = 0;
+    }
+    puVar4 = PTR_DAT_06014abc;
+    if (*(int *)PTR_DAT_06014abc == 0) {
+      if ((*(ushort *)PTR_DAT_06014ab4 & DAT_06014aa6) != 0) {
+        (*(code *)PTR_FUN_06014ac4)(*(undefined4 *)PTR_DAT_06014ab8,0x7f,0);
+        *(undefined4 *)puVar4 = 4;
+      }
+      if ((*(ushort *)PTR_DAT_06014ab4 & DAT_06014aa8) != 0) {
+        iVar6 = *(int *)PTR_DAT_06014ac8;
+        *(int *)PTR_DAT_06014ac8 = iVar6 + 1;
+        (*(code *)PTR_FUN_06014ac4)(*(undefined4 *)PTR_DAT_06014ab8,iVar6,1);
+        *(undefined4 *)PTR_DAT_06014abc = 4;
+      }
+      if ((*(ushort *)PTR_DAT_06014ab4 & DAT_06014aaa) == 0) goto LAB_06014ad4;
+      (*(code *)PTR_FUN_06014ac4)(*(undefined4 *)PTR_DAT_06014ab8,0x7f,1);
+      iVar6 = 4;
+      piVar9 = (int *)PTR_DAT_06014abc;
+    }
+    else {
+      iVar6 = *(int *)PTR_DAT_06014bc0 + -1;
+      piVar9 = (int *)PTR_DAT_06014bc0;
+    }
+    *piVar9 = iVar6;
+  }
+LAB_06014ad4:
+  iVar6 = *(int *)PTR_DAT_06014bc4;
+  if (iVar6 == 3) {
+    if ((*(ushort *)PTR_DAT_06014bc8 & DAT_06014bbc) != 0) {
+      *(int *)PTR_DAT_06014bcc = *(int *)PTR_DAT_06014bcc + -1;
+    }
+    if (((int)*(short *)PTR_DAT_06014bc8 & DAT_06014bd0) != 0) {
+      *(int *)PTR_DAT_06014bcc = *(int *)PTR_DAT_06014bcc + 1;
+    }
+    if (*(int *)PTR_DAT_06014bcc < 0) {
+      *(undefined4 *)PTR_DAT_06014bcc = 99;
+    }
+    if (99 < *(int *)PTR_DAT_06014bcc) {
+      *(undefined4 *)PTR_DAT_06014bcc = 0;
+    }
+    puVar4 = PTR_DAT_06014bd4;
+    if (*(int *)PTR_DAT_06014bd4 == 0) {
+      if ((*(ushort *)PTR_DAT_06014bc8 & DAT_06014bbe) != 0) {
+        (*(code *)PTR_FUN_06014bd8)(*(undefined4 *)PTR_DAT_06014bcc);
+        *(undefined4 *)puVar4 = 0x1e;
+      }
+    }
+    else {
+      *(int *)PTR_DAT_06014bd4 = *(int *)PTR_DAT_06014bd4 + -1;
+    }
+    iVar6 = *(int *)PTR_DAT_06014bc4;
+  }
+  if (iVar6 == 4) {
+    if ((*(ushort *)PTR_DAT_06014bc8 & DAT_06014bbc) != 0) {
+      *DAT_06014bdc = 1 - *DAT_06014bdc;
+    }
+    if (((int)*(short *)PTR_DAT_06014bc8 & DAT_06014bd0) != 0) {
+      *DAT_06014bdc = 1 - *DAT_06014bdc;
+    }
+  }
+LAB_06014b7e:
+  puVar4 = PTR_DAT_06014be4;
+  if (*(int *)PTR_DAT_06014bc4 == 0) {
+    if ((*(ushort *)PTR_DAT_06014be0 & 8) != 0) {
+      iVar6 = *(int *)PTR_DAT_06014be4;
+      *(int *)PTR_DAT_06014be4 = iVar6 + -10;
+      pcVar2 = (code *)PTR_FUN_06014be8;
+      piVar9 = (int *)PTR_DAT_06014be4;
+      if (iVar6 + -10 < 1) {
+        *(undefined4 *)puVar4 = 0x48;
+        pcVar2 = (code *)PTR_FUN_06014be8;
+        piVar9 = (int *)PTR_DAT_06014be4;
+      }
+      while (iVar6 = (*pcVar2)(*piVar9), iVar6 != 0) {
+        iVar6 = *piVar9;
+        *piVar9 = iVar6 + -1;
+        if (iVar6 + -1 < 1) {
+          *piVar9 = 0x48;
+        }
+      }
+    }
+    puVar4 = PTR_DAT_06014c94;
+    if ((*(ushort *)PTR_DAT_06014c90 & 0x80) != 0) {
+      iVar6 = *(int *)PTR_DAT_06014c94;
+      *(int *)PTR_DAT_06014c94 = iVar6 + 10;
+      pcVar2 = (code *)PTR_FUN_06014c98;
+      piVar9 = (int *)PTR_DAT_06014c94;
+      if (0x48 < iVar6 + 10) {
+        *(undefined4 *)puVar4 = 1;
+        pcVar2 = (code *)PTR_FUN_06014c98;
+        piVar9 = (int *)PTR_DAT_06014c94;
+      }
+      while (iVar6 = (*pcVar2)(*piVar9), iVar6 != 0) {
+        iVar6 = *piVar9;
+        *piVar9 = iVar6 + 1;
+        if (0x48 < iVar6 + 1) {
+          *piVar9 = 1;
+        }
+      }
+    }
+  }
+  puVar4 = PTR_DAT_06014ca0;
+  if (*(int *)PTR_DAT_06014c9c == 2) {
+    if ((*(ushort *)PTR_DAT_06014c90 & 8) != 0) {
+      iVar6 = *(int *)PTR_DAT_06014ca0;
+      *(int *)PTR_DAT_06014ca0 = iVar6 + -10;
+      *(undefined4 *)PTR_DAT_06014ca4 = 0;
+      if (iVar6 + -10 < 0) {
+        *(undefined4 *)puVar4 = 0x66;
+      }
+    }
+    puVar4 = PTR_DAT_06014ca0;
+    if ((*(ushort *)PTR_DAT_06014c90 & 0x80) != 0) {
+      iVar6 = *(int *)PTR_DAT_06014ca0;
+      *(int *)PTR_DAT_06014ca0 = iVar6 + 10;
+      *(undefined4 *)PTR_DAT_06014ca4 = 0;
+      if (0x66 < iVar6 + 10) {
+        *(undefined4 *)puVar4 = 0;
+      }
+    }
+  }
+  if ((*(ushort *)PTR_DAT_06014c90 & 0x50) != 0) {
+    (*(code *)PTR_FUN_06014ca8)();
+  }
+  return;
+}
+
+
+  xref from 0601481c in (no func)
+  ptr32 @ 0601481c in (data/table)
+    -> used at 06014770 in FUN_060146c8@060146c8
+
+[STRING] "LEVEL: %d - %s" @ 0x0601466C
+  xref from 06014788 in FUN_060146c8@060146c8
+  xref from 0601482c in (no func)
+  ptr32 @ 0601482c in (data/table)
+    -> used at 06014788 in FUN_060146c8@060146c8
+
+[STRING] "BUG_TOO_SAV" @ 0x06026EA4
+  xref from 060270da in FUN_060270bc@060270bc
+====================================================================
+FUNCTION FUN_060270bc [ref:BUG_TOO_SAV] @ 060270bc (size=70)
+====================================================================
+
+undefined4 FUN_060270bc(void)
+
+{
+  int iVar1;
+  undefined4 uVar2;
+  int unaff_r8;
+  undefined4 local_10 [2];
+  
+  if (*(int *)PTR_DAT_06027104 == 0) {
+    unaff_r8 = 1;
+  }
+  (*(code *)PTR_FUN_06027108)();
+  iVar1 = (**(code **)(*DAT_0602710c + 0x14))(0,PTR_s_BUG_TOO_SAV_06027110,local_10);
+  if (unaff_r8 != 0) {
+    *(undefined4 *)PTR_DAT_06027104 = 0;
+  }
+  uVar2 = 0;
+  if (iVar1 == 0) {
+    uVar2 = local_10[0];
+  }
+  return uVar2;
+}
+
+
+  xref from 06027110 in (no func)
+  xref from 06026f2e in (no func)
+  xref from 06027098 in (no func)
+  ptr32 @ 06027098 in (data/table)
+    -> used at 06026f2e in (no func)
+  ptr32 @ 06027110 in (data/table)
+    -> used at 060270da in FUN_060270bc@060270bc
+
+[STRING] "INTRO2.AVI" @ 0x06026E98
+  xref from 060470c0 in (no func)
+  ptr32 @ 060470c0 in (data/table)
+
+[STRING] "DEMO.AVI" @ 0x06026E2C
+  xref from 060470e4 in (no func)
+  ptr32 @ 060470e4 in (data/table)
+
+[STRING] "DESERT1.BFF" @ 0x06015DD0
+  xref from 06014786 in FUN_060146c8@060146c8
+  xref from 060449c0 in (no func)
+  ptr32 @ 060449c0 in (data/table)
+    -> used at 06014786 in FUN_060146c8@060146c8
+    -> used at 06046344 in (no func)
+
+[STRING] "ANCNTSEL.BFF" @ 0x0601656C
+  xref from 06045b00 in (no func)
+  ptr32 @ 06045b00 in (data/table)
+    -> used at 060463e0 in (no func)
+
+[STRING] "TITLE.BFF" @ 0x06016218
+  xref from 06045380 in (no func)
+  ptr32 @ 06045380 in (data/table)
+    -> used at 06046388 in (no func)
+
+[STRING] "LEGALS.BFF" @ 0x060168E0
+  xref from 06046280 in (no func)
+  ptr32 @ 06046280 in (data/table)
+    -> used at 06046458 in (no func)
+
+[STRING] "DUCKPLAY.BFF" @ 0x06016684
+  xref from 06045d40 in (no func)
+  ptr32 @ 06045d40 in (data/table)
+    -> used at 060463f8 in (no func)
+
+[STRING] "NO COIN IN THIS LEVEL" @ 0x06022E3D
+
+[STRING] "OPTIONS" @ 0x060201CC
+  xref from 060202cc in (no func)
+  xref from 0602046c in (no func)
+  ptr32 @ 0602046c in (data/table)
+    -> used at 060202cc in (no func)
+
+[STRING] "VDP-1 Timeout" @ 0x06005814
+  xref from 06005912 in (no func)
+  xref from 06005980 in (no func)
+  ptr32 @ 06005980 in (data/table)
+    -> used at 06005912 in (no func)
+
+=== TOP 40 LARGEST FUNCTIONS ===
+   1. FUN_0602a174 @ 0602a174 size=4160
+   2. FUN_06011af8 @ 06011af8 size=3402
+   3. FUN_06012bf0 @ 06012bf0 size=2940
+   4. FUN_06023190 @ 06023190 size=2310
+   5. FUN_06009c30 @ 06009c30 size=1958
+   6. FUN_060319ec @ 060319ec size=1406
+   7. FUN_060223cc @ 060223cc size=1266
+   8. FUN_060146c8 @ 060146c8 size=1214
+   9. FUN_0600d9d4 @ 0600d9d4 size=1112
+  10. FUN_0600de64 @ 0600de64 size=1112
+  11. FUN_0600d564 @ 0600d564 size=1078
+  12. FUN_06006ee0 @ 06006ee0 size=1058
+  13. FUN_0600d110 @ 0600d110 size=1054
+  14. FUN_06018d34 @ 06018d34 size=998
+  15. FUN_06006048 @ 06006048 size=930
+  16. FUN_06008ccc @ 06008ccc size=844
+  17. FUN_060308fc @ 060308fc size=844
+  18. FUN_060366d8 @ 060366d8 size=842
+  19. FUN_06006b4c @ 06006b4c size=804
+  20. FUN_06017784 @ 06017784 size=750
+  21. FUN_06010c18 @ 06010c18 size=648
+  22. FUN_0600f470 @ 0600f470 size=604
+  23. FUN_0602298c @ 0602298c size=590
+  24. FUN_06029c44 @ 06029c44 size=568
+  25. FUN_06032074 @ 06032074 size=542
+  26. FUN_0600f6f4 @ 0600f6f4 size=532
+  27. FUN_0600ccd0 @ 0600ccd0 size=530
+  28. FUN_060207f8 @ 060207f8 size=512
+  29. FUN_0600cefc @ 0600cefc size=504
+  30. FUN_0603062c @ 0603062c size=480
+  31. FUN_06017288 @ 06017288 size=478
+  32. FUN_06013920 @ 06013920 size=464
+  33. FUN_0601f678 @ 0601f678 size=462
+  34. FUN_06010fe8 @ 06010fe8 size=460
+  35. FUN_06011320 @ 06011320 size=446
+  36. FUN_060390e0 @ 060390e0 size=444
+  37. FUN_0602e5ac @ 0602e5ac size=434
+  38. FUN_06037c08 @ 06037c08 size=432
+  39. FUN_0602b75c @ 0602b75c size=428
+  40. FUN_06038a00 @ 06038a00 size=426

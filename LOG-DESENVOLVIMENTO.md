@@ -1,0 +1,99 @@
+# Log de Desenvolvimento — Port Nativo Windows x64 de Bug Too! (Sega Saturn)
+
+**Base metodológica:** replicação fiel da metodologia orientada a evidências de [`neomaster/MrBones-Sega-Saturn`](https://github.com/neomaster/MrBones-Sega-Saturn).  
+**Alvo:** *Bug Too!* (USA, `MK-81040 V1.000`, `1996-11-19`, Realtime Associates / Sega).  
+**Objetivo:** port nativo em C11 para Windows x64, sem emulação de CPU SH-2 no executável final e sem dados proprietários versionados no repositório (o usuário fornece sua própria imagem CUE/BIN).
+
+---
+
+## §1 — Auditoria do Disco e Manifesto SHA-256
+
+- Imagem analisada: `D:\Emulation\roms\saturn\Bug Too! (USA)\Bug Too! (USA).cue` (1 faixa de dados `MODE1/2352` de 293.442.576 bytes / 124.763 setores + 11 faixas de áudio CD-DA `Track 02..12`).
+- Cabeçalho `IP.BIN` (LBA 0): `SEGA SEGASATURN`, `MK-81040`, `V1.000`, `19961119`, `CD-1/1`, região `U`, título `BUG TOO!`, `1st read address = 0x06004000`.
+- Sistema de arquivos ISO-9660 (`Volume ID = BUG_TOO`): **84 arquivos planos em `/`**:
+  - `0.BIN` (277.564 bytes, executável SH-2 principal com `GFS_SBL Version 2.10`).
+  - **70 arquivos `.BFF`** (fases, bosses, hubs de seleção de mundo, bonus, telas de título/legais/cheat/continue/gameover/score, slideshow, créditos, overlays Duck).
+  - **10 arquivos `.AVI`** (`DEMO`, `HAUNT`, `INTRO2`, `KARNIVAL`, `PSYCH`, `RUINS`, `SPA`, `SPACE2`, `VACUUM`, `WIN2`) — todos em **Duck TrueMotion 1 (`DUCK`)** + **ADPCM IMA DK3 (`0x0062`, 44.1 kHz stereo)**, idêntico ao pipeline FMV de *Mr. Bones*.
+  - `ABS.TXT`, `BIB.TXT`, `CPY.TXT`.
+- Manifesto gerado em `manifest/versions.txt` via `tools/make_manifest.py` (98 linhas: metadados do disco, hashes SHA-256 das 12 faixas e dos 84 arquivos ISO).
+
+## §2 — Sessão REA CLI + Ghidra 12.1.4 SH-2 Headless
+
+- Executado `rea doctor --client antigravity --json` (`rea@6.8.0`): confirmou **Ghidra 12.1.4** saudável (`C:\Users\jneom\Tools\ghidra_12.1.4_PUBLIC` + JDK 21) e `registration:antigravity = missing` (portanto operado via REA CLI + Ghidra Headless local).
+- **REA CLI Evidence (`docs/rea-0bin-entropy.json`)**:
+  - `rea inspect-byte-entropy 0.BIN` → Evidence ID `ev_28cace414ed02a50f21b27c51a1dfac6fa21363c733c84c4924e58e6186c3e3e`, SHA-256 `63c2cb99dc2ecabe73b18e772150eb860c26badaf01a54594cf174afa0f9ea6f`, entropia global `6.7787` (código SH-2 até `~0x38000`, tabelas `.rodata`/`.data` em `0x38000..0x43C3C`).
+  - `rea inspect-artifact 0.BIN` → recusado (`file_format_rejected`, limitação documentada para binários raw SuperH no Windows, exatamente como em *Mr. Bones*).
+- **Ghidra 12.1.4 Headless (`SuperH:BE:32:SH-2`, base `0x06004000`)**:
+  - 659 funções descobertas (`docs/ghidra-core.txt`, `docs/ghidra-subsystems.txt`, `docs/ghidra-decoders.txt`, `docs/ghidra-compression.txt`).
+  - Mapeados: `_start` (`0x06004000`), `main` (`0x060051AC`), `main_loop` (`0x06005248`), `bff_dispatch` (`0x06016AA0`), `FUN_060085d0` (descompressor LZ/RLE), `bmap_init` (`0x06006048`), `CHEAT SCREEN` (`0x060146C8`), `BUG_TOO_SAV` (`0x060270BC`), tabela literal de 73 níveis (`0x06046340`) e tabela literal de 10 AVIs (`0x060470C0`).
+
+## §3 — Engenharia Reversa Completa dos Formatos de Assets
+
+- **BFF (`0xD0` header)**: `tag[4]`, `count` (`u32_be`), `sizes[50]` (`u32_be[50]`), payload contíguo, sentinela `EBFFEBFF`. Validado em **70/70** arquivos `.BFF` do disco com 0 bytes residuais.
+- **`FUN_060085d0`**: validado com tamanho exato em:
+  - `PRGB` → `320×240×2 = 153.600` bytes RGB555 (telas de loading, 14 slides de `SLIDESHW.BFF`, 48 slides de `CREDITS.BFF`).
+  - `BMAP` → `.APC` + `.BUM` (malha 3D real de quads com 3.800–7.950 quads e 5.600–9.560 vértices por fase).
+  - `.GRA` → sprites de `BUGG` (312 frames), `MAGG`, `SUPR` e `ACTR` (descompressão exata byte-a-byte: `56×67 = 3752`, `56×66 = 3696`, `48×61 = 2928`).
+- **`BACK`**: camadas `.bgr` empilhadas até `ENDB` com `.CHA` (tiles 16×16), `.MAP` (`tw, th, mw, mh`) e `.SPL` (paleta CRAM 256 cores RGB555).
+
+## §4 — Implementação do Port Nativo Windows x64
+
+- Biblioteca `btcore` em C11 (`src/core/*` + `src/platform/*`), sem dependências externas (zero DLLs de terceiros; link estático `/MT` em Release).
+- Executáveis: `bugtoo.exe` (jogo nativo com janela Win32 GDI, `xbr3x` 960×720, teclado + XInput + WinMM HID/Saturn gamepad, `waveOut` CD-DA/PCM16/PCM8, Cheat Screen, World Select, 3 heróis, `--check --autoplay --mute`) e `btverify.exe` (verificador de disco/manifesto/BFF/AVI).
+- Suíte de testes `CTest` em `tests/` cobrindo SHA-256, CD/ISO/manifesto, 70/70 BFFs, `PRGB`/`BACK`, `BMAP` 3D nos 6 mundos + sprites `BUGG`/`MAGG`/`SUPR`, `DUCK` AVI + `DK3` audio, catálogo de 73 níveis, `BUG_TOO_SAV` + `bugtoo.ini`, upscalers + input e simulação ponta a ponta `bt_game`.
+
+## §5 — Compilação, Testes e Verificação
+
+- **Build MSVC 2022 x64 + Ninja** (`Release`, `-std:c11`, `/MT`, `/W4 /WX`, **0 warnings**): gerados `build-static\bugtoo.exe` e `build-static\btverify.exe`.
+- **Importações estáticas (`dumpbin /IMPORTS build-static\bugtoo.exe`)**: apenas 4 DLLs nativas do Windows (`USER32.dll`, `GDI32.dll`, `WINMM.dll`, `KERNEL32.dll`) — zero dependências externas de runtime ou FFmpeg.
+- **CTest (`ctest --test-dir build-static --output-on-failure`)**: **12/12 testes aprovados** (100%, 3,05s).
+- **Verificação integral do disco (`btverify --scan-assets`)**: `MK-81040 V1.000 (BUG TOO!): 97/97 checks passed, 11/11 audio tracks`, `BFF parsed 70/70, AVI headers 10/10`.
+- **Verificação headless (`bugtoo --check --autoplay --mute`)**: `frames=293 mode=8 stages_loaded=4 stages_cleared=1 avis=1 prgbs=1 backs=4 bmaps=1 sprites=6 sfx=8 score=7000`.
+
+## §6 — Execução do Roteiro REA (Passos 5.1–5.4 + Etapa 6)
+
+- **Passo 5.1 (`.APC` real + banco multi-`ACTR`)**: `bt_bmap_decode` agora decodifica todos os registros `.APC` (`4 + count * 20 B` em ponto fixo 16.16 — validado nos 6 mundos: `DESERT1=226`, `HAUNTED1=209`, `KARNIV1=239`, `WATER1=364`, `SPACE1=349`, `PSYCH1=267`), e `bt_game_load_level` carrega todos os pacotes `.SPR` de `ACTR` indexados por `actor_id` (`coin.spr`, `heart.spr`, `scarab.spr`, `sndworm.spr`, `hiero.spr`, etc.).
+- **Passo 5.2 (`.SEQ` + `.COL`)**: `bt_sprite_load` decodifica sequências `.SEQ` (`44` sequências em `BUG.SEQ`) e caixas de colisão 3D `.COL` (`312` frames em `BUG.COL`, AABB 16.16), aplicados na animação do herói/inimigos e na colisão AABB em `step_playing`.
+- **Passo 5.3 (Z-buffer 3D + texturas 64×64 + `--capture-dir`)**: `bt_bmap_render_z` e `bt_sprite_blit_z` utilizam Z-buffer `float[320*240]` com texturas 64×64 completas; `bugtoo --check --autoplay --mute --capture-dir build-static\captures` gerou 6 capturas BMP 320×240 (`mode_00`..`mode_08`, 230.454 B cada) em execução 100% idempotente (`frames=325`, `stages_cleared=1`, `avis=2`, `sprites=35`, `duckplay=1`, `apc=1`).
+- **Passo 5.4 (TM1 via `DUCKPLAY.BFF`)**: tabelas reais YDT/CDT/Fat extraídas diretamente de `DUCKPLAY.BFF/LBIN` (`duck5.bin @ 0x20768..0x20817`, REA `ev_86fce58d65261531a2f750f05b2ad5afa8c370a93fe7055a2ce2def887341b19`) e validadas em `test_duck_avi`.
+- **Etapa 6 (Build + CTest + Auditoria REA PE)**: `MSVC /MT /W4 /WX` com **0 warnings**, **12/12 CTest aprovados** em 1,62s, e auditoria REA PE (`ev_e164b83a884966204398a9e8a5be60ae6a78f0a66395b0e84107655daa46eb5e`) confirmando **zero drift** (exatamente 4 DLLs nativas e 121 imports).
+
+---
+
+## §7 — Passo 5.5A: Decodificador `.3DD`, Parser `AIAI` (`-AICODE-`), Culling `+0x2C` e Integração em Cena
+
+- **Engenharia Reversa (`tools/DumpAiVm.java` → `docs/ghidra-aivm.txt` + REA `DESERT1.AIB`)**:
+  - Ghidra 12.1.4 Headless (`SuperH:BE:32:SH-2`) mapeou a inicialização da tabela de 124 ponteiros da VM de AI em `0x06017784` → RAM `0x060FDC00`, o marcador `"-AICODE-"` em `0x0601A2C4`, a física AABB 3D em `FUN_06018d34` e a busca em 50 slots de ator em `FUN_060112e0`.
+  - REA CLI (`rea inspect-byte-entropy`) registrou `DESERT1.AIB` (51.228 B, `file_entropy = 3.378`, `docs/rea-aiai-entropy.json`, `ev_138f8114edb42a29f43530dc702784c39980051744da58ff44c3b1beeb039ac0`).
+- **Módulo `.3DD` (`src/core/model_3dd.h/.c`)**:
+  - Decodifica sub-itens `ACTR` com `actor_type == 3`, incluindo tratamento do offset de contagem em `spcplat8/9.3dd` (`SPACE1.BFF`, clamp `vcnt <= (payload_sz - voff) / 14`).
+  - Validado em `tests/test_3dd_aiai.c` sobre todos os **66/66** modelos `.3DD` dos 6 mundos (`DESERT1=15`, `HAUNTED1=6`, `KARNIV1=16`, `WATER1=4`, `SPACE1=10`, `PSYCH1=15`), consulta `bt_model_3dd_top_y` e renderização Z-buffer `bt_model_3dd_render_z`.
+- **Parser `AIAI` (`src/core/aiai.h/.c`)**:
+  - Decodifica diretório `.AIB` (`first_off = 0x7D0`, entradas de 20 B) e scripts `-AICODE-` (validado nos 6 mundos: `DESERT1=48`, `HAUNTED1=37`, `KARNIV1=53`, `WATER1=43`, `SPACE1=47`, `PSYCH1=46`), classificando papéis (`BT_AI_CRYSTAL`, `SPRING`, `GOAL`, `CHECKPOINT`, `SWITCH`, `PLATFORM_3D`, etc.).
+- **Upgrade `BMAP` (`src/core/bmap.h/.c`) & Integração (`src/core/game_state.h/.c`)**:
+  - Extraída `cell_grid` de `.BUM +0x2C` (`grid_x * grid_z` `u16_be`, terminador `flags & 0x80` — espelhando `FUN_06006ee0`), culling de normal back-face, e helper compartilhado `bt_bmap_draw_quad_z(...)`.
+  - `bt_game` integra `props_3dd` com colisão `query_world_floor_y`, props interativos (`MUMSPRNG`, `CHECK2`, `BUGSTOP`, `DSWITCH`) via `aiai_bank` e renderização `.3DD` no Z-buffer.
+- **Portões de Verificação pós-Passo 5.5A**:
+  - Build MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` 300.032 B, SHA-256 `7bc2332f310813311b34d898d7531fe15e185b2b46f02e16825b5cb5466afbc4`).
+  - **13/13 CTest aprovados** (100% em 2,21s, incluindo `test_3dd_aiai` e `test_game_state` atualizado).
+  - `btverify --scan-assets`: `97/97 checks passed, 11/11 audio tracks`, `BFF parsed 70/70, AVI headers 10/10`.
+  - `bugtoo --check --autoplay --mute`: `frames=325 mode=8 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=1 sprites=35 sfx=1 duckplay=1 apc=1 actr=1 score=1000`.
+  - Auditoria REA PE (`docs/rea-bugtoo-pe-imports-v3.json`, `ev_8ee5a24162aedb79e73b9539e383722c094eaea49447f4857333e643096144ab`): zero drift vs v2 (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033` idêntico).
+
+---
+
+## §8 — Passo 5.5B: Correção Visual `.BUM` (Paleta 2048 + Backface/Pitch) e VM Completa de Bytecode `-AICODE-`
+
+- **Engenharia Reversa Complementar (`tools/DumpAiInterp.java` + `tools/DumpAiOps.java` → `docs/ghidra-aiinterp.txt`, `docs/ghidra-aiops.txt`)**:
+  - Ghidra 12.1.4 Headless decompilou `FUN_06006048` (`bmap_init`), `FUN_06006b4c`, `FUN_06006ee0`, o interpretador `-AICODE-` (`FUN_0601a334`, 2 fibers por ator com pilha de 6 níveis e `op_55` / `op_56` para troca de ator-alvo) e todos os **185 handlers de bytecode (`0x00..0xB8`)** na tabela `0x060467B4`.
+  - Varredura estática em todos os 6 mundos (`DESERT1`..`PSYCH1`) validou a decodificação de operandos em **256 / 268** scripts `.OUT`.
+- **Correções de Renderização `BMAP` `.BUM` (`src/core/bmap.h/.c` + `src/core/game_state.c`)**:
+  - Expandida paleta de `.BUM` de 256 para **2048 cores** (`4096` bytes em `pal_off`), corrigido indexamento sem truncar `pal_bank` (4bpp `w0 * 16 + nib`, 8bpp `w0 * 256 + byte`), corrigido culling de normal (`flags16 & 0x0200` + `dot <= -256.0f` espelhando `FUN_06006ee0`) e corrigido `cam.pitch` (`-0.22f`) trazendo chão arenoso e Bug para o quadro de câmera.
+- **VM de Bytecode `-AICODE-` (`src/core/aiai.h/.c` + `src/core/game_state.h/.c`)**:
+  - Implementado `bt_ai_world` / `bt_ai_actor` executando 2 fibers, variáveis `vars[32]` (`+0xB0`), flags (`0x800` toque), troca de alvo (`op_55`/`op_56`), cinemática (`op_06..09`), branches (`op_29/2A/2C/3B/7E..81`), sub-rotinas (`op_52/90`), áudio (`op_95/AB/AF/B0/B1`) e transição real de fase (`op_A4 #0x44` = `LEVSCORE.BFF`).
+- **Portões de Verificação pós-Passo 5.5B**:
+  - Build MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `316.928` B, SHA-256 `04308b638e85c54c561e2dfa948558487c57afe1015595765fcef8aa1ef0b8c8`).
+  - **13/13 CTest aprovados** em 2,31s (incluindo execução real de `MUMSPRNG.OUT` e `BUGSTOP.OUT` em `test_3dd_aiai` + `opcodes_executed > 100` em `test_game_state`).
+  - `btverify --scan-assets`: `97/97 checks passed, 11/11 audio tracks`, `BFF parsed 70/70, AVI headers 10/10`.
+  - `bugtoo --check --autoplay --mute`: `frames=325 mode=8 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=1 sprites=35 sfx=453 duckplay=1 apc=1 actr=1 score=1000`.
+  - Auditoria REA PE (`docs/rea-bugtoo-pe-imports-v4.json`, `ev_37eeab29e9a1158005d0583bdbfae01cf24c6a43b2a2f5a6a416df90b6094b22`): **zero drift** vs v3 (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).

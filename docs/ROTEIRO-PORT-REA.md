@@ -1,0 +1,195 @@
+# Roteiro de Procedimentos — Port Nativo de Sega Saturn com REA
+
+Este roteiro consolida o fluxo operacional padrão (replicando a metodologia de `neomaster/MrBones-Sega-Saturn` aplicada a **Bug Too! (USA, `MK-81040 V1.000`)**) para conduzir um port nativo Windows x64 orientado a evidências utilizando o **REA (`rea-agents`)** em conjunto com **Ghidra Headless SH-2** e **CMake/MSVC + CTest**.
+
+---
+
+## Princípios Obrigatórios do Fluxo
+
+1. **Separação estrita de proveniência**: toda conclusão deve distinguir **Observado** (bytes, hashes, entropia, dumps REA/Ghidra), **Inferido** (reconstruções/aproximações de lógica) e **Não verificado** (lacunas ainda sem captura em hardware/emulador).
+2. **Nenhuma atribuição falsa ao REA**: apenas saídas reais de comandos/ferramentas `rea` fornecem *REA Evidence* (`ev_*`). Decompilações SH-2 feitas diretamente no Ghidra Headless são registradas como evidência Ghidra local, nunca como saída MCP REA.
+3. **Zero dados proprietários no repositório**: o port lê a imagem CUE/BIN do próprio usuário em tempo de execução; `manifest/versions.txt` guarda apenas hashes SHA-256, LBAs e tamanhos.
+4. **Compilar não valida funcionalidade**: somente testes `CTest`, verificação de disco (`btverify`) e execução determinística (`--check --autoplay`) promovem um subsistema em `docs/coverage.md`.
+
+---
+
+## Etapa 0 — Diagnóstico e Preparação do Ambiente REA
+
+### 0.1 Verificar prontidão do REA e dos provedores (somente leitura)
+```powershell
+rea --version
+rea doctor --client antigravity --json
+rea providers --format json
+```
+
+### 0.2 Classificar o resultado antes de alterar configurações
+- **MCP ausente (`registration:antigravity = missing`)**:
+  - Opção A (reparar MCP — requer aprovação explícita e reinício do cliente):
+    ```powershell
+    rea setup --client antigravity --dry-run --json
+    # Revisar caminhos, backups e substituição da skill; após aprovação:
+    rea setup --client antigravity --yes
+    ```
+  - Opção B (continuar sem alterar config global): operar diretamente pelo **REA CLI** (`rea inspect-byte-entropy`, `rea inspect-pe-imports`, `rea inspect-artifact`, `rea analyze`, `rea decompile`, `rea compare`) e **Ghidra Headless**.
+- **Regra de limite de arquitetura do REA (`rea@6.8.0`)**:
+  - `rea analyze` / `rea decompile` para `--target-format raw-binary` aceita exclusivamente `--architecture <6502|x86|x86_64|arm|arm64|m68k>`.
+  - Portanto, para executáveis brutos **SuperH SH-2 big-endian** do Sega Saturn (`0.BIN`, `DUCKPLAY.BFF/LBIN`):
+    - Use **REA CLI** para digest, entropia por bloco, inspeção de contêineres/arquivos suportados e auditoria completa do executável Windows x64 portado (`PE x86_64`).
+    - Use **Ghidra 12.1.4 Headless** (`SuperH:BE:32:SH-2`) para disassembly/decompilação SH-2, salvando os scripts em `tools/Dump*.java` e os dumps em `docs/ghidra-*.txt`.
+
+**Critério de saída da Etapa 0**: `rea` operacional, Ghidra 12.1.4 + JDK 21 validados, toolchain MSVC x64 + Ninja + CMake confirmada.
+
+---
+
+## Etapa 1 — Auditoria da Mídia e Manifesto SHA-256
+
+### 1.1 Inspecionar `.cue`, `IP.BIN` (LBA 0) e árvore ISO-9660 (PVD LBA 16)
+- Confirmar cabeçalho Sega Saturn (`SEGA SEGASATURN `, código do produto `MK-81040`, versão `V1.000`, data `19961119`, área `U`, endereço de 1ª leitura `0x06004000`).
+- Inventariar todas as faixas (dados `MODE1/2352` + faixas de áudio CD-DA) e todos os arquivos ISO (em *Bug Too!*: 12 faixas e 84 arquivos planos em `/`).
+
+### 1.2 Gerar o manifesto reproduzível
+```powershell
+python tools\make_manifest.py "Bug Too! (USA).cue" manifest\versions.txt
+```
+
+**Critério de saída da Etapa 1**: `manifest/versions.txt` gerado com 100% dos hashes SHA-256 das faixas e arquivos ISO; nenhum `.bin`/`.cue` rastreado no `.gitignore`.
+
+---
+
+## Etapa 2 — Captura de Evidências Estáticas com REA CLI
+
+### 2.1 Coletar entropia, fronteiras código/dados e digests SHA-256 canônicos
+Extrair os binários-alvo para uma pasta temporária fora do controle de versão e executar REA CLI salvando cada envelope JSON em `docs/`:
+
+```powershell
+# Executável principal SH-2 (0.BIN)
+rea inspect-byte-entropy "<temp>\0.BIN" --format json | Out-File -Encoding UTF8 docs\rea-0bin-entropy.json
+rea inspect-artifact "<temp>\0.BIN" --format json 2>&1 | Out-File -Encoding UTF8 docs\rea-0bin-artifact.json
+
+# Overlays SH-2 (LBIN extraído de DUCKPLAY.BFF / DUCK1.BFF)
+rea inspect-byte-entropy "<temp>\DUCKPLAY_LBIN.bin" --format json | Out-File -Encoding UTF8 docs\rea-duckplay-entropy.json
+
+# Containers de fase representativos (ex.: DESERT1.BFF, TITLE.BFF)
+rea inspect-byte-entropy "<temp>\DESERT1.BFF" --format json | Out-File -Encoding UTF8 docs\rea-desert1-entropy.json
+```
+
+### 2.2 Registrar Evidence IDs no livro-razão (`docs/rea-bugtoo-session.md`)
+- Anotar `evidence_id`, `sha256`, `file_entropy`, limites de blocos de baixa/alta entropia (ex.: em `0.BIN`, transição código → tabelas em `~0x38000` / VA `0x0603C000`) e qualquer recusa formal de formato.
+
+**Critério de saída da Etapa 2**: todos os binários críticos possuem registro `ev_*` salvo em `docs/rea-*.json` e indexado em `docs/rea-bugtoo-session.md`.
+
+---
+
+## Etapa 3 — Decompilação SH-2 Direcionada por Hipóteses (Ghidra Headless)
+
+> **Nota Windows**: se o diretório do projeto contiver caracteres especiais como `!` ou `( )` (ex.: `Bug Too! (USA)`), mantenha o projeto Ghidra em `$env:TEMP\ghidra_bugtoo_proj` e invoque o `GhidraLauncher` diretamente via `java.exe` com `"-Djava.system.class.loader=ghidra.GhidraClassLoader"`.
+
+### 3.1 Importar `0.BIN` e overlays `LBIN` nas bases corretas
+```powershell
+$ghidra = "C:\Users\jneom\Tools\ghidra_12.1.4_PUBLIC"
+$java   = "C:\Program Files\Microsoft\jdk-21.0.12.101-hotspot\bin\java.exe"
+$cp     = "$ghidra\Ghidra\Framework\Utility\lib\Utility.jar"
+$proj   = "$env:TEMP\ghidra_bugtoo_proj"
+
+# 1. Importação e auto-análise de 0.BIN em 0x06004000
+& $java -Xmx2G "-Djava.system.class.loader=ghidra.GhidraClassLoader" -cp $cp `
+  ghidra.GhidraLauncher ghidra.app.util.headless.AnalyzeHeadless `
+  $proj BugToo -import "$proj\0.BIN" `
+  -processor "SuperH:BE:32:SH-2" -loader BinaryLoader -loader-baseAddr 0x06004000 -overwrite
+
+# 2. Execução incremental de scripts focados (-noanalysis)
+& $java -Xmx2G "-Djava.system.class.loader=ghidra.GhidraClassLoader" -cp $cp `
+  ghidra.GhidraLauncher ghidra.app.util.headless.AnalyzeHeadless `
+  $proj BugToo -process 0.BIN -noanalysis -scriptPath $proj `
+  -postScript DumpBugTooCore.java "$proj\ghidra-core.txt"
+```
+
+### 3.2 Sequência de scripts recomendados por subsistema
+1. **Boot e tabelas mestras** (`tools/DumpBugTooCore.java` → `docs/ghidra-core.txt`): `_start`, `main`, strings-âncora, tabela de níveis (`0x06046340`, 73 entradas), tabela de AVIs (`0x060470C0`, 10 entradas), `CHEAT SCREEN` (`0x060146C8`), `BUG_TOO_SAV` (`0x060270BC`).
+2. **Carregador de containers e loop principal** (`tools/DumpBugTooDecoders.java` → `docs/ghidra-decoders.txt`): `main_loop` (`0x06005248`), `level_std_loop` (`0x06005B54`), `bff_dispatch` (`0x06016AA0`), handlers dos 15 chunks BFF.
+3. **Compressão e formatos gráficos** (`tools/DumpBugTooCompression.java` → `docs/ghidra-compression.txt`): `FUN_060085d0`, `bmap_init` (`0x06006048`), `back_post` (`0x0600ACB4`).
+4. **Física, colisão, câmera e callbacks de fase** (`tools/DumpBugTooGameplay.java` → `docs/ghidra-gameplay.txt`): `FUN_06006EE0`, `FUN_06009C30`, `FUN_06011AF8`, `FUN_06012BF0`, `FUN_060223CC`, `FUN_06023190`, `cb0`/`cb1`/`cb2`.
+5. **Próximos scripts dedicados (Fase 2 do Port)**:
+   - `tools/DumpAiVm.java`: mapear os 124 opcodes/funções da tabela `FUN_06017784` e o interpretador dos scripts `.OUT` dentro do chunk `AIAI`.
+   - `tools/DumpSpriteSeqCol.java`: confirmar leitura de `.SEQ` (animações), `.COL` (hitboxes 36 B/frame) e `.3DD` (modelos 3D de plataformas móveis/dardos dentro de `ACTR`).
+   - `tools/DumpDuckOverlay.java`: importar `DUCKPLAY_LBIN.bin` (`duck5.bin` em `0x06064000`) e extrair as tabelas exatas de vetores/deltas TM1 (`0x20768..`) e o loop do decoder Duck.
+
+**Critério de saída da Etapa 3**: todo algoritmo ou tabela portado em C possui VA SH-2, script reproduzível em `tools/` e dump salvo em `docs/ghidra-*.txt`.
+
+---
+
+## Etapa 4 — Engenharia Reversa e Validação 100% dos Assets do Disco
+
+Para cada formato descoberto, seguir o ciclo: **protótipo Python em `scratch/` → validação em 100% dos arquivos do disco → implementação em C11 (`src/core/`) → teste unitário/disco em `tests/`**.
+
+| # | Formato | Estrutura Confirmada | Status no Port |
+|---|---|---|---|
+| 4.1 | Container `.BFF` | Header `0xD0` (`tag[4]`, `count`, `sizes[50]`) + `EBFFEBFF` | **Concluído** (70/70 validados em `test_bff`) |
+| 4.2 | Compressão `0x060085D0` | Literal `<0x40`, RLE `0x40..0x7F`, LZ `0x80..0xFF` | **Concluído** (bit-exato em `PRGB`, `BMAP`, `.GRA`) |
+| 4.3 | `PRGB` | 320×240 RGB555 (153.600 B exatos) | **Concluído** (`test_prgb_back`) |
+| 4.4 | `BACK` (VDP2) | Camadas `.bgr` empilhadas até `ENDB` (`.CHA`/`.MAP`/`.SPL`) | **Concluído** (`test_prgb_back`) |
+| 4.5 | `BMAP` `.BUM` | Malha 3D (vértices 14 B, quads 20 B + normais, texturas 64×64, CRAM 256) | **Concluído (v1)** — evoluir para Z-buffer + textura 64×64 |
+| 4.6 | `BMAP` `.APC` | `u32 count` + `count × 20 B` (`actor_id`, `flags`, `x/y/z` 16.16) — ex.: `DESERT1.APC` = 226 atores | **Mapeado** — próximo passo em `src/core/bmap.c` |
+| 4.7 | `BUGG`/`MAGG`/`SUPR`/`ACTR` `.GRA` | Tabela 20 B/frame (`w, h, hotspot_x/y`, `0x060085D0`) + `.PAL` | **Concluído (v1)** — carregar todos os `ACTR` da fase (ex.: 41 em `DESERT1`) |
+| 4.8 | `.SEQ` e `.COL` de sprites | `.SEQ`: `u32 nseq` + offsets + pares `(frame, ticks)` até `0xFFFF`; `.COL`: `u32 nframes` + offsets (36 B/frame) | **Mapeado** — próximo passo em `src/core/sprite_gra.c` |
+| 4.9 | `.3DD` dentro de `ACTR` | Plataformas/objetos 3D (`type == 3`, ex.: `dintpf1..13.3dd`, `desdart.3dd`) | **Pendente** (inspecionar cabeçalho + `DumpSpriteSeqCol.java`) |
+| 4.10 | `AIAI` (`.AIB` → `.OUT`) | Bytecode de comportamento dos atores + VM de 124 ponteiros (`0x06017784`) | **Pendente** (`DumpAiVm.java`) |
+| 4.11 | `SNDD` | Bancos `.TON` SCSP (`.SEQ`/`.BI`/`.TON`, ex.: `bugvox01`) | **Parcial** (PCM8 extraído; evoluir envelopes/pitch) |
+| 4.12 | `.AVI` (`DUCK` + `0x0062`) | 10 AVIs 15 fps + tabelas reais TM1 em `DUCKPLAY.BFF` (`0x20768..`) | **Parcial** (DK3 + TM1 v1; evoluir para tabelas `DUCKPLAY` completas) |
+
+---
+
+## Etapa 5 — Implementação Incremental no Port Nativo C11
+
+Seguir rigorosamente a ordem de fidelidade (sem quebrar o build verde a cada entrega):
+
+1. **Passo 5.1 — Spawns reais `.APC` + multi-`ACTR`**: substituir posicionamento heurístico em `populate_stage_entities` pelos registros reais de `.APC` (226 atores em `DESERT1`), vinculando cada `actor_id` ao seu `.SPR` em `ACTR` (`coin.spr`, `scarab.spr`, `sndworm.spr`, `hiero.spr`, `mumsprng.spr`, `heart.spr`, `check2.spr`, `bj.spr`).
+2. **Passo 5.2 — Animações `.SEQ` e hitboxes `.COL`**: substituir avanço linear de frames por sequências reais de `BUG.SEQ`/`MAGGOT.SEQ`/`SUPERFLY.SEQ` e colisão real via `.COL`.
+3. **Passo 5.3 — Renderizador 3D com Z-buffer e texturas 64×64**: adicionar buffer de profundidade `float zbuf[320*240]` em `src/core/bmap.c`, amostragem 64×64 completa, suporte a `.3DD` (`type == 3`) e captura de screenshots PNG/BMP via `--capture-dir`.
+4. **Passo 5.4 — TrueMotion 1 fiel via tabelas `DUCKPLAY.BFF`**: incorporar as tabelas YDT/CDT/vetores reais extraídas do overlay `duck5.bin` (validado em `docs/rea-duckplay-entropy.json`) e aprimorar o decoder TM1 RGB16/RGB24 + sincronia A/V com DK3.
+5. **Passo 5.5 — Física SH-2 e VM `AIAI`**: portar constantes de gravidade, pulo, câmera e despacho de eventos a partir de `docs/ghidra-gameplay.txt` (`FUN_06011AF8`, `FUN_06012BF0`, `FUN_06023190`) e dos scripts `.OUT`.
+
+---
+
+## Etapa 6 — Compilação, CTest e Auditoria do Executável Portado com REA
+
+Após cada incremento da Etapa 5, executar o portão completo de qualidade:
+
+### 6.1 Build estática Windows x64 com zero warnings
+```bat
+call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-static --config Release
+```
+
+### 6.2 Testes automatizados e verificação de mídia
+```bat
+ctest --test-dir build-static --output-on-failure
+build-static\btverify.exe --disc "Bug Too! (USA).cue" --manifest "manifest\versions.txt" --scan-assets
+build-static\bugtoo.exe "Bug Too! (USA).cue" "manifest\versions.txt" --check --autoplay --mute --save-dir build-static\check_save
+```
+
+### 6.3 Auditoria do binário Windows gerado usando REA CLI
+O **REA suporta nativamente PE x86_64** — use-o para auditar o próprio `bugtoo.exe` produzido pelo port:
+
+```powershell
+# 1. Confirmar vínculo estático /MT (apenas 4 DLLs nativas do Windows, zero delay imports)
+rea inspect-pe-imports build-static\bugtoo.exe --format json | Out-File -Encoding UTF8 docs\rea-bugtoo-pe-imports.json
+
+# 2. Comparar regressões entre versões de Evidence (quando gerar nova build)
+rea compare docs\rea-bugtoo-pe-imports-prev.json docs\rea-bugtoo-pe-imports.json --format json
+
+# 3. Inspecionar função compilada do port se precisar depurar comportamento x64
+rea decompile build-static\bugtoo.exe main --format json
+```
+
+### 6.4 Atualização documental obrigatória
+- Atualizar `docs/coverage.md` (promover de **parcial** para **validado** apenas com evidência de teste ou comparação com referência em emulador).
+- Registrar a nova seção `§N` em `LOG-DESENVOLVIMENTO.md` com os hashes, Evidence IDs REA, contagem CTest e diferenças remanescentes.
+
+---
+
+## Resumo do Estado Atual no Roteiro
+
+- **Concluído**: Etapas 0, 1, 2, 3, 4.1–4.8, **Passos 5.1–5.5B** (`.APC` real, multi-`ACTR`, `.SEQ`+`.COL`, Z-buffer `.BUM` com paleta completa de **2048 cores** + grade `+0x2C` + culling `FUN_06006ee0`, **66/66** modelos `.3DD`, tabelas TM1 de `DUCKPLAY.BFF`, interpretador nativo `-AICODE-` de `0x0601A334`/`0x060467B4` validado em `MUMSPRNG`/`BUGSTOP`) e **Etapa 6** (`MSVC /MT /W4 /WX` 0 warnings, **13/13 CTest** em 2,31s, `btverify 97/97`, `bugtoo --check` `sfx=453`, REA PE-imports v4 `ev_37eeab29...` com zero drift).
+- **Próximo marco (Etapa 7 / Paridade Visual)**: refinar decodificação de tiles 2×2 8×8 de `BACK` VDP2 (`back_vdp2.c`), completar eventuais opcodes de movimento de inimigos/plataformas móveis `.OUT` e realizar comparação visual quadro-a-quadro em emulador Sega Saturn.

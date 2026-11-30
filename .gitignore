@@ -1,0 +1,33 @@
+# Build outputs
+build/
+build-*/
+out/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# Retail Saturn disc images (never commit game data)
+*.bin
+*.BIN
+*.cue
+*.CUE
+*.iso
+*.ISO
+*.chd
+*.7z
+
+# Local Ghidra & scratch work
+tools/ghidra-work/proj/
+tools/ghidra-work/*.BIN
+tools/ghidra-work/*.log
+tools/ghidra-work/*.err
+tools/ghidra-work/empty.txt
+
+# Runtime saves & captures
+*.sav
+bug_too_sav.bin
+bugtoo.ini
+captures/

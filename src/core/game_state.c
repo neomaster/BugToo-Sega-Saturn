@@ -1,0 +1,1263 @@
+#include "game_state.h"
+#include "bt_font.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void emit_audio(bt_game *g, bt_audio_cmd_kind kind, int track,
+                       const int8_t *pcm8, const int16_t *pcm16,
+                       size_t len, unsigned rate, unsigned ch) {
+    if (!g->audio_cb) return;
+    bt_audio_cmd cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.kind = kind;
+    cmd.track = track;
+    cmd.pcm8 = pcm8;
+    cmd.pcm16 = pcm16;
+    cmd.length = len;
+    cmd.rate = rate;
+    cmd.channels = ch;
+    g->audio_cb(&cmd, g->audio_user);
+}
+
+static void play_sfx(bt_game *g, int clip_idx) {
+    if (g->sndd.clip_count <= 0) return;
+    int idx = clip_idx % g->sndd.clip_count;
+    if (idx < 0) idx += g->sndd.clip_count;
+    const bt_sndd_clip *c = &g->sndd.clips[idx];
+    if (c->pcm8 && c->length > 0) {
+        g->sfx_triggered++;
+        emit_audio(g, BT_AUDIO_SFX_PCM8, 0, c->pcm8, NULL, c->length, c->sample_rate, 1u);
+    }
+}
+
+const bt_sprite_pack *bt_game_find_actor_sprite(const bt_game *g, uint32_t actor_id) {
+    if (!g) return NULL;
+    for (int i = 0; i < g->actr_count; ++i) {
+        if (g->actr_bank[i].valid && g->actr_bank[i].actor_id == actor_id) {
+            return &g->actr_bank[i];
+        }
+    }
+    return NULL;
+}
+
+const bt_model_3dd *bt_game_find_3dd_model(const bt_game *g, uint32_t actor_id, int *out_idx) {
+    if (!g) return NULL;
+    for (int i = 0; i < g->model_3dd_count; ++i) {
+        if (g->model_bank[i].valid && g->model_bank[i].actor_id == actor_id) {
+            if (out_idx) *out_idx = i;
+            return &g->model_bank[i];
+        }
+    }
+    if (out_idx) *out_idx = -1;
+    return NULL;
+}
+
+static void free_level_assets(bt_game *g) {
+    bt_back_free(&g->back);
+    bt_bmap_free(&g->bmap);
+    bt_sprite_free(&g->hero_spr);
+    for (int i = 0; i < g->actr_count; ++i) {
+        bt_sprite_free(&g->actr_bank[i]);
+    }
+    g->actr_count = 0;
+    for (int i = 0; i < g->model_3dd_count; ++i) {
+        bt_model_3dd_free(&g->model_bank[i]);
+    }
+    g->model_3dd_count = 0;
+    memset(&g->aiai_bank, 0, sizeof(g->aiai_bank));
+    bt_ai_world_init(&g->ai_world, &g->aiai_bank);
+    bt_sndd_free(&g->sndd);
+    free(g->bff_raw);
+    g->bff_raw = NULL;
+    g->bff_raw_size = 0;
+    memset(&g->bff, 0, sizeof(g->bff));
+    g->prgb.valid = 0;
+}
+
+static void free_avi_assets(bt_game *g) {
+    bt_duck_avi_close(&g->avi);
+    free(g->avi_raw);
+    g->avi_raw = NULL;
+    g->avi_raw_size = 0;
+}
+
+static bt_ai_role classify_apc_actor(const bt_game *g, uint32_t aid) {
+    const bt_ai_script *sc = bt_aiai_find_by_actor_id(&g->aiai_bank, aid);
+    if (sc && sc->role != BT_AI_UNKNOWN) return sc->role;
+
+    /* Fallback ID classification when a stage omits an .OUT script for an ID */
+    if (aid == 30u) return BT_AI_CRYSTAL;
+    if (aid == 29u) return BT_AI_COIN;
+    if (aid == 28u) return BT_AI_BUGJUICE;
+    if (aid == 38u) return BT_AI_HEART;
+    if (aid == 34u) return BT_AI_GOAL;
+    if (aid == 113u) return BT_AI_SPRING;
+    if (aid == 262u) return BT_AI_CHECKPOINT;
+    if (aid == 79u || aid == 149u || aid == 179u || aid == 321u ||
+        aid == 256u || aid == 294u || aid == 95u || aid == 174u ||
+        aid == 392u || aid == 327u || aid == 16u || aid == 39u || aid == 292u) {
+        return BT_AI_UI;
+    }
+    return BT_AI_ENEMY;
+}
+
+static float query_world_floor_y(const bt_game *g, float wx, float wz, float max_y, int *has_floor) {
+    float best = g->bmap.valid ? (float)g->bmap.min_y : 0.0f;
+    int ok = 0;
+    if (g->bmap.valid && bt_bmap_floor_y(&g->bmap, wx, wz, max_y, &best)) {
+        ok = 1;
+    }
+    for (int i = 0; i < g->prop_3dd_count; ++i) {
+        const bt_prop_3dd *P = &g->props_3dd[i];
+        if (P->model_idx < 0 || P->model_idx >= g->model_3dd_count) continue;
+        float ty = 0.0f;
+        if (bt_model_3dd_top_y(&g->model_bank[P->model_idx], P->x, P->y, P->z,
+                               wx, wz, max_y, &ty)) {
+            if (!ok || ty > best) {
+                best = ty;
+                ok = 1;
+            }
+        }
+    }
+    if (has_floor) *has_floor = ok;
+    return best;
+}
+
+static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
+    g->coin_count = 0;
+    g->coins_collected = 0;
+    g->enemy_count = 0;
+    g->enemies_defeated = 0;
+    g->prop_3dd_count = 0;
+    g->stage_prop_count = 0;
+    g->used_apc_spawns = 0;
+    g->hp = 3;
+    g->invuln_timer = 0;
+    g->attack_timer = 0;
+    g->paused = 0;
+    g->vx = g->vy = g->vz = 0.0f;
+    g->facing_yaw = 0.0f;
+    g->cam_yaw = 0.0f;
+    g->on_ground = 1;
+    bt_ai_world_init(&g->ai_world, &g->aiai_bank);
+
+    float minx = g->bmap.valid ? (float)g->bmap.min_x : 0.0f;
+    float maxx = g->bmap.valid ? (float)g->bmap.max_x : 1280.0f;
+    float minz = g->bmap.valid ? (float)g->bmap.min_z : 0.0f;
+    float maxz = g->bmap.valid ? (float)g->bmap.max_z : 512.0f;
+    float midz = (minz + maxz) * 0.5f;
+
+    g->px = minx + (maxx - minx) * 0.12f;
+    g->pz = midz;
+    if (g->bmap.valid && g->bmap.spawn_count > 0) {
+        float best_sx = 1e9f;
+        for (uint32_t i = 0; i < g->bmap.spawn_count; ++i) {
+            const bt_apc_spawn *S = &g->bmap.spawns[i];
+            if (S->x >= minx && S->x <= maxx && S->z >= minz && S->z <= maxz && S->x < best_sx) {
+                best_sx = S->x;
+                g->px = S->x;
+                g->py = S->y;
+                g->pz = S->z;
+            }
+        }
+    }
+    bt_ai_world_spawn(&g->ai_world, 1u, 0u, g->px, g->py, g->pz, BT_ENT_HERO, 0);
+
+    int is_boss = (lev && lev->kind == BT_KIND_BOSS);
+    int has_explicit_goal = 0;
+
+    if (g->bmap.valid && g->bmap.spawn_count > 0) {
+        float far_x = g->px + 320.0f;
+        float far_y = g->py;
+        float far_z = g->pz;
+
+        for (uint32_t i = 0; i < g->bmap.spawn_count; ++i) {
+            const bt_apc_spawn *S = &g->bmap.spawns[i];
+            if (S->x < minx - 64.0f || S->x > maxx + 64.0f ||
+                S->z < minz - 64.0f || S->z > maxz + 64.0f) {
+                continue;
+            }
+
+            /* Check if this APC placement is a 3D .3DD platform/model */
+            int midx = -1;
+            if (bt_game_find_3dd_model(g, S->actor_id, &midx) != NULL &&
+                g->prop_3dd_count < BT_MAX_3DD_INSTS) {
+                int p3i = g->prop_3dd_count;
+                bt_prop_3dd *P = &g->props_3dd[g->prop_3dd_count++];
+                P->x = S->x; P->y = S->y; P->z = S->z;
+                P->actor_id = S->actor_id;
+                P->model_idx = midx;
+                P->vm_idx = bt_ai_world_spawn(&g->ai_world, S->actor_id, S->flags,
+                                              S->x, S->y, S->z, BT_ENT_3DD, p3i);
+                g->used_apc_spawns = 1;
+                continue;
+            }
+
+            bt_ai_role role = classify_apc_actor(g, S->actor_id);
+            if (role == BT_AI_CRYSTAL || role == BT_AI_COIN ||
+                role == BT_AI_HEART || role == BT_AI_BUGJUICE) {
+                if (g->coin_count < BT_MAX_COINS) {
+                    int ci = g->coin_count;
+                    bt_coin *C = &g->coins[g->coin_count++];
+                    C->x = S->x; C->y = S->y + 18.0f; C->z = S->z;
+                    C->actor_id = (S->actor_id == 30u) ? 29u : S->actor_id;
+                    C->role = role;
+                    C->collected = 0;
+                    C->vm_idx = bt_ai_world_spawn(&g->ai_world, S->actor_id, S->flags,
+                                                  C->x, C->y, C->z, BT_ENT_COIN, ci);
+                    g->used_apc_spawns = 1;
+                }
+            } else if (role == BT_AI_SPRING || role == BT_AI_CHECKPOINT ||
+                       role == BT_AI_SWITCH || role == BT_AI_GOAL || role == BT_AI_HAZARD) {
+                if (g->stage_prop_count < BT_MAX_PROPS) {
+                    int pi = g->stage_prop_count;
+                    bt_stage_prop *SP = &g->stage_props[g->stage_prop_count++];
+                    SP->x = S->x; SP->y = S->y; SP->z = S->z;
+                    SP->actor_id = S->actor_id;
+                    SP->role = role;
+                    SP->triggered = 0;
+                    SP->vm_idx = bt_ai_world_spawn(&g->ai_world, S->actor_id, S->flags,
+                                                   S->x, S->y, S->z, BT_ENT_PROP, pi);
+                    g->used_apc_spawns = 1;
+                }
+                if (role == BT_AI_GOAL && S->x > g->px + 120.0f && S->x <= g->px + 1500.0f) {
+                    g->goal_x = S->x; g->goal_y = S->y; g->goal_z = S->z;
+                    has_explicit_goal = 1;
+                }
+            } else if (role == BT_AI_ENEMY) {
+                const bt_sprite_pack *sp = bt_game_find_actor_sprite(g, S->actor_id);
+                if (sp && g->enemy_count < BT_MAX_ENEMIES) {
+                    int ei = g->enemy_count;
+                    bt_enemy *E = &g->enemies[g->enemy_count++];
+                    E->x = E->home_x = S->x;
+                    E->y = S->y;
+                    E->z = E->home_z = S->z;
+                    E->actor_id = S->actor_id;
+                    E->vx = is_boss ? 1.8f : (1.0f + 0.2f * (float)(g->enemy_count & 1));
+                    E->vz = 0.0f;
+                    E->hp = is_boss ? 5 : 1;
+                    E->alive = 1;
+                    E->is_boss = is_boss;
+                    E->vm_idx = bt_ai_world_spawn(&g->ai_world, S->actor_id, S->flags,
+                                                  S->x, S->y, S->z, BT_ENT_ENEMY, ei);
+                    g->used_apc_spawns = 1;
+                }
+            }
+
+            if (S->x > far_x && S->x <= g->px + 1400.0f) {
+                far_x = S->x; far_y = S->y; far_z = S->z;
+            }
+        }
+        if (!has_explicit_goal) {
+            g->goal_x = far_x; g->goal_y = far_y; g->goal_z = far_z;
+        }
+    }
+
+    int has_floor = 0;
+    float fy = query_world_floor_y(g, g->px, g->pz, (float)g->bmap.max_y + 64.0f, &has_floor);
+    if (has_floor) {
+        g->py = fy;
+    } else if (g->bmap.valid && g->bmap.vert_count > 0) {
+        g->px = (float)g->bmap.verts[0].x;
+        g->py = (float)g->bmap.verts[0].y;
+        g->pz = (float)g->bmap.verts[0].z;
+    } else {
+        g->py = 64.0f;
+    }
+    g->spawn_x = g->px;
+    g->spawn_y = g->py;
+    g->spawn_z = g->pz;
+
+    if (!g->used_apc_spawns) {
+        float span_x = maxx - minx;
+        if (span_x < 320.0f) span_x = 320.0f;
+        float run_dist = span_x * 0.45f;
+        if (run_dist > 1400.0f) run_dist = 1400.0f;
+        if (run_dist < 260.0f)  run_dist = 260.0f;
+        g->goal_x = g->px + run_dist;
+        if (g->goal_x > maxx - 64.0f && maxx > minx + 128.0f) g->goal_x = maxx - 64.0f;
+        g->goal_z = g->pz;
+        g->goal_y = query_world_floor_y(g, g->goal_x, g->goal_z, (float)g->bmap.max_y + 64.0f, NULL);
+
+        for (int i = 0; i < 10 && g->coin_count < BT_MAX_COINS; ++i) {
+            float t = (float)(i + 1) / 11.0f;
+            float cx = g->px + (g->goal_x - g->px) * t;
+            float cz = g->pz + sinf(t * 6.28318f) * 48.0f;
+            float cy = query_world_floor_y(g, cx, cz, (float)g->bmap.max_y + 64.0f, NULL) + 22.0f;
+            bt_coin *C = &g->coins[g->coin_count++];
+            C->x = cx; C->y = cy; C->z = cz;
+            C->actor_id = 29u; C->role = BT_AI_COIN; C->collected = 0;
+        }
+    }
+
+    if (is_boss && g->enemy_count == 0) {
+        bt_enemy *E = &g->enemies[g->enemy_count++];
+        E->x = E->home_x = g->goal_x;
+        E->y = g->goal_y;
+        E->z = E->home_z = g->goal_z;
+        E->actor_id = (g->actr_count > 0) ? g->actr_bank[0].actor_id : 0u;
+        E->vx = 1.8f; E->vz = 0.0f; E->hp = 5; E->alive = 1; E->is_boss = 1;
+    }
+}
+
+int bt_game_load_level(bt_game *g, int level_id) {
+    const bt_level_entry *lev = bt_level_get(level_id);
+    if (!g || !g->cd || !lev) return -1;
+
+    free_level_assets(g);
+    g->current_level_id = level_id;
+    g->mode_timer = 0;
+    g->slide_index = 0;
+    g->slide_count = 0;
+    g->slide_timer = 0;
+
+    char iso_path[64];
+    snprintf(iso_path, sizeof(iso_path), "/%s", lev->bff_name);
+    g->bff_raw = cd_iso_read_all(g->cd, iso_path, &g->bff_raw_size);
+    if (!g->bff_raw || bt_bff_parse(g->bff_raw, g->bff_raw_size, &g->bff) != 0) {
+        snprintf(g->status_line, sizeof(g->status_line), "Failed to load %s", lev->bff_name);
+        return -1;
+    }
+
+    size_t prgb_cnt = 0;
+    while (bt_bff_find(&g->bff, "PRGB", prgb_cnt) != NULL) prgb_cnt++;
+    g->slide_count = prgb_cnt;
+    const bt_bff_chunk *prgb_ch = bt_bff_find(&g->bff, "PRGB", 0);
+    if (prgb_ch && prgb_ch->count > 0) {
+        if (bt_prgb_decode(prgb_ch->items[0], prgb_ch->sizes[0], &g->prgb) == 0) {
+            g->prgbs_decoded++;
+        }
+    }
+
+    const bt_bff_chunk *back_ch = bt_bff_find(&g->bff, "BACK", 0);
+    if (back_ch && back_ch->count > 0) {
+        if (bt_back_decode(back_ch->items[0], back_ch->sizes[0], &g->back) == 0) {
+            g->backs_decoded++;
+        }
+    }
+
+    const bt_bff_chunk *bmap_ch = bt_bff_find(&g->bff, "BMAP", 0);
+    if (bmap_ch && bmap_ch->count > 0) {
+        if (bt_bmap_decode(bmap_ch->items[0], bmap_ch->sizes[0], &g->bmap) == 0) {
+            g->bmaps_decoded++;
+        }
+    }
+
+    const bt_bff_chunk *aiai_ch = bt_bff_find(&g->bff, "AIAI", 0);
+    if (aiai_ch) {
+        bt_aiai_load(aiai_ch, &g->aiai_bank);
+    }
+
+    const char *hero_tags[3] = { "BUGG", "MAGG", "SUPR" };
+    const char *pref = hero_tags[g->save.hero % 3u];
+    const bt_bff_chunk *hero_ch = bt_bff_find(&g->bff, pref, 0);
+    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "BUGG", 0);
+    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "MAGG", 0);
+    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "SUPR", 0);
+    if (hero_ch && hero_ch->count > 0) {
+        if (bt_sprite_load(hero_ch->items[0], hero_ch->sizes[0], &g->hero_spr) == 0) {
+            g->sprites_decoded++;
+        }
+    }
+
+    /* Load both 2D .SPR packs and 3D .3DD models (type == 3) from ACTR */
+    const bt_bff_chunk *actr_ch = bt_bff_find(&g->bff, "ACTR", 0);
+    if (actr_ch) {
+        for (uint32_t i = 0; i < actr_ch->count; ++i) {
+            if (g->actr_count < BT_MAX_ACTR_PACKS &&
+                bt_sprite_load(actr_ch->items[i], actr_ch->sizes[i],
+                               &g->actr_bank[g->actr_count]) == 0) {
+                g->actr_count++;
+                g->sprites_decoded++;
+            } else if (g->model_3dd_count < BT_MAX_3DD_MODELS &&
+                       bt_model_3dd_load(actr_ch->items[i], actr_ch->sizes[i],
+                                         &g->model_bank[g->model_3dd_count]) == 0) {
+                g->model_3dd_count++;
+                g->models_3dd_decoded++;
+            }
+        }
+    }
+
+    const bt_bff_chunk *sndd_ch = bt_bff_find(&g->bff, "SNDD", 0);
+    if (sndd_ch) {
+        bt_sndd_load(sndd_ch, &g->sndd);
+    }
+
+    if (g->music_on && lev->cdda_track >= 2) {
+        emit_audio(g, BT_AUDIO_CDDA, lev->cdda_track, NULL, NULL, 0, 44100u, 2u);
+    } else if (lev->cdda_track == 0) {
+        emit_audio(g, BT_AUDIO_STOP, 0, NULL, NULL, 0, 0, 0);
+    }
+
+    g->stages_loaded++;
+    snprintf(g->status_line, sizeof(g->status_line), "Loaded [%d] %s q=%u 3dd=%d ai=%d",
+             lev->id, lev->display_name, g->bmap.quad_count,
+             g->model_3dd_count, g->aiai_bank.script_count);
+
+    if (level_id == 70) {
+        g->mode = BT_MODE_LEGALS;
+    } else if (level_id == 18) {
+        g->mode = BT_MODE_TITLE;
+    } else if (level_id == 0 || level_id == 6) {
+        g->mode = BT_MODE_CHEAT;
+    } else if (lev->kind == BT_KIND_SLIDE) {
+        g->mode = BT_MODE_SLIDE;
+    } else if (level_id == 68 || level_id == 69) {
+        g->mode = BT_MODE_LEVSCORE;
+    } else {
+        populate_stage_entities(g, lev);
+        g->mode = g->prgb.valid ? BT_MODE_LOADING : BT_MODE_PLAYING;
+    }
+    return 0;
+}
+
+int bt_game_start_avi(bt_game *g, int avi_id, bt_game_mode next_mode, int next_level_id) {
+    const bt_avi_entry *ae = bt_avi_get(avi_id);
+    if (!g || !g->cd || !ae) return -1;
+
+    free_avi_assets(g);
+    g->current_avi_id = avi_id;
+    g->avi_next_mode = next_mode;
+    g->avi_next_level_id = next_level_id;
+    g->avi_tick = 0;
+
+    char iso_path[64];
+    snprintf(iso_path, sizeof(iso_path), "/%s", ae->filename);
+    g->avi_raw = cd_iso_read_all(g->cd, iso_path, &g->avi_raw_size);
+    if (!g->avi_raw ||
+        bt_duck_avi_open_tables(&g->avi, g->avi_raw, g->avi_raw_size, &g->duck_tables) != 0) {
+        if (next_level_id >= 0) bt_game_load_level(g, next_level_id);
+        else g->mode = next_mode;
+        return -1;
+    }
+
+    g->mode = BT_MODE_FMV;
+    g->mode_timer = 0;
+    g->avis_played++;
+    bt_duck_avi_step(&g->avi);
+
+    if (g->avi.pcm && g->avi.pcm_samples > 0) {
+        emit_audio(g, BT_AUDIO_AVI_PCM16, 0, NULL, g->avi.pcm, g->avi.pcm_samples,
+                   g->avi.pcm_rate ? g->avi.pcm_rate : 44100u,
+                   g->avi.pcm_channels ? g->avi.pcm_channels : 2u);
+    } else {
+        emit_audio(g, BT_AUDIO_STOP, 0, NULL, NULL, 0, 0, 0);
+    }
+    snprintf(g->status_line, sizeof(g->status_line), "FMV: %s (%ux%u, %u frames, duckplay=%d)",
+             ae->filename, g->avi.width, g->avi.height, g->avi.frame_count,
+             g->duck_tables.from_duckplay);
+    return 0;
+}
+
+int bt_game_init(bt_game *g, cdimage *cd, const char *save_path, bt_audio_cb audio_cb, void *audio_user) {
+    if (!g || !cd) return -1;
+    memset(g, 0, sizeof(*g));
+    g->cd = cd;
+    g->audio_cb = audio_cb;
+    g->audio_user = audio_user;
+    g->music_on = 1;
+    g->stereo_on = 1;
+    g->volume = 15u;
+    g->show_hud = 1;
+    g->cheat_level_id = 1;
+    g->cheat_music_id = 2;
+
+    bt_duck_tables_defaults(&g->duck_tables);
+    size_t dp_sz = 0;
+    uint8_t *dp_raw = cd_iso_read_all(cd, "/DUCKPLAY.BFF", &dp_sz);
+    if (dp_raw) {
+        bt_bff_archive dp_arch;
+        if (bt_bff_parse(dp_raw, dp_sz, &dp_arch) == 0) {
+            const bt_bff_chunk *lbin = bt_bff_find(&dp_arch, "LBIN", 0);
+            if (lbin && lbin->count > 0) {
+                bt_duck_tables_from_lbin(lbin->items[0], lbin->sizes[0], &g->duck_tables);
+            }
+        }
+        free(dp_raw);
+    }
+
+    if (save_path && save_path[0]) {
+        snprintf(g->save_path, sizeof(g->save_path), "%s", save_path);
+        bt_save_load(&g->save, g->save_path);
+    } else {
+        bt_save_defaults(&g->save);
+    }
+    g->current_campaign_idx = (int)(g->save.current_campaign_idx % BT_CAMPAIGN_STAGES);
+
+    return bt_game_load_level(g, 70);
+}
+
+void bt_game_shutdown(bt_game *g) {
+    if (!g) return;
+    emit_audio(g, BT_AUDIO_STOP, 0, NULL, NULL, 0, 0, 0);
+    free_level_assets(g);
+    free_avi_assets(g);
+}
+
+static void complete_current_stage(bt_game *g) {
+    g->stages_cleared++;
+    g->save.score += 1000u + (uint32_t)g->coins_collected * 100u + (uint32_t)g->enemies_defeated * 250u;
+    g->save.coins += (uint32_t)g->coins_collected;
+
+    int camp_cnt = 0;
+    const int *camp = bt_campaign_order(&camp_cnt);
+    for (int i = 0; i < camp_cnt; ++i) {
+        if (camp[i] == g->current_level_id) {
+            g->save.completed_mask |= (1u << (unsigned)i);
+            if (i + 1 < camp_cnt) {
+                g->current_campaign_idx = i + 1;
+                g->save.current_campaign_idx = (uint32_t)(i + 1);
+                unsigned w = (unsigned)((i + 1) / 4) + 1u;
+                if (w > g->save.unlocked_worlds && w <= 6u) g->save.unlocked_worlds = w;
+            }
+            break;
+        }
+    }
+    if (g->save_path[0]) bt_save_write(&g->save, g->save_path);
+    play_sfx(g, 2);
+
+    if (g->current_level_id == 60) {
+        bt_game_start_avi(g, 7, BT_MODE_SLIDE, 71);
+        return;
+    }
+    bt_game_load_level(g, 68);
+}
+
+static uint32_t current_hero_frame(const bt_game *g) {
+    if (!g->hero_spr.valid) return 0u;
+    uint32_t seq = 0u;
+    if (!g->on_ground) seq = 2u;
+    else if (g->attack_timer > 0) seq = 3u;
+    else if (fabsf(g->vx) > 0.25f || fabsf(g->vz) > 0.25f) seq = 1u;
+    return bt_sprite_seq_frame(&g->hero_spr, seq, g->anim_tick);
+}
+
+static void step_playing(bt_game *g) {
+    if (g->pad.pressed & BT_PAD_START) {
+        g->paused = !g->paused;
+        return;
+    }
+    if (g->paused) return;
+
+    if (g->pad.held & BT_PAD_L) g->cam_yaw -= 0.04f;
+    if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.04f;
+
+    float move_speed = 6.5f;
+    float ix = 0.0f, iz = 0.0f;
+    if (g->pad.held & BT_PAD_RIGHT) ix += 1.0f;
+    if (g->pad.held & BT_PAD_LEFT)  ix -= 1.0f;
+    if (g->pad.held & BT_PAD_UP)    iz += 1.0f;
+    if (g->pad.held & BT_PAD_DOWN)  iz -= 1.0f;
+
+    if (g->autoplay) {
+        float dx = g->goal_x - g->px;
+        float dz = g->goal_z - g->pz;
+        float d = sqrtf(dx * dx + dz * dz);
+        if (d > 1.0f) {
+            ix = dx / d;
+            iz = dz / d;
+        }
+        if ((g->total_frames % 40u) == 10u && g->on_ground) {
+            g->vy = 11.5f;
+            g->on_ground = 0;
+        }
+        if ((g->total_frames % 25u) == 5u) {
+            g->attack_timer = 14;
+        }
+    }
+
+    float cy = cosf(g->cam_yaw), sy = sinf(g->cam_yaw);
+    g->vx = (ix * cy - iz * sy) * move_speed;
+    g->vz = (ix * sy + iz * cy) * move_speed;
+    if (ix < -0.1f) g->flip_x = 1;
+    else if (ix > 0.1f) g->flip_x = 0;
+
+    if (g->fly_cheat && (g->pad.held & BT_PAD_B)) {
+        g->vy = 4.5f;
+        g->on_ground = 0;
+    } else if ((g->pad.pressed & BT_PAD_B) && g->on_ground) {
+        g->vy = 12.0f;
+        g->on_ground = 0;
+        play_sfx(g, 0);
+    }
+
+    if (g->pad.pressed & (BT_PAD_A | BT_PAD_C)) {
+        g->attack_timer = 16;
+        play_sfx(g, 1);
+    }
+    if (g->attack_timer > 0) g->attack_timer--;
+    if (g->invuln_timer > 0) g->invuln_timer--;
+
+    g->px += g->vx;
+    g->pz += g->vz;
+    if (!g->fly_cheat) g->vy -= 0.65f;
+    g->py += g->vy;
+
+    if (g->bmap.valid) {
+        if (g->px < (float)g->bmap.min_x) g->px = (float)g->bmap.min_x;
+        if (g->px > (float)g->bmap.max_x) g->px = (float)g->bmap.max_x;
+        if (g->pz < (float)g->bmap.min_z) g->pz = (float)g->bmap.min_z;
+        if (g->pz > (float)g->bmap.max_z) g->pz = (float)g->bmap.max_z;
+    }
+
+    float floor_y = query_world_floor_y(g, g->px, g->pz, g->py + 32.0f, NULL);
+    if (g->py <= floor_y) {
+        g->py = floor_y;
+        g->vy = 0.0f;
+        g->on_ground = 1;
+    }
+
+    g->anim_tick++;
+
+    bt_col_box hbox;
+    uint32_t hfr = current_hero_frame(g);
+    if (!bt_sprite_col_box(&g->hero_spr, hfr, &hbox)) {
+        hbox.min_x = -14.0f; hbox.max_x = 14.0f;
+        hbox.min_y = 0.0f;   hbox.max_y = 54.0f;
+        hbox.min_z = -15.0f; hbox.max_z = 15.0f;
+    }
+    float h_rad_x = (hbox.max_x - hbox.min_x) * 0.5f + 16.0f;
+    float h_rad_z = (hbox.max_z - hbox.min_z) * 0.5f + 16.0f;
+    float h_tall  = (hbox.max_y - hbox.min_y);
+
+    /* Sync Hero to AI VM and step all -AICODE- bytecode scripts */
+    if (g->ai_world.hero_idx >= 0 && g->ai_world.hero_idx < g->ai_world.actor_count) {
+        bt_ai_actor *H = &g->ai_world.actors[g->ai_world.hero_idx];
+        H->x = (int32_t)(g->px * 65536.0f);
+        H->y = (int32_t)(g->py * 65536.0f);
+        H->z = (int32_t)(g->pz * 65536.0f);
+        H->vx = (int32_t)(g->vx * 65536.0f);
+        H->vy = (int32_t)(g->vy * 65536.0f);
+        H->vz = (int32_t)(g->vz * 65536.0f);
+    }
+    bt_ai_world_step(&g->ai_world);
+    for (int si = 0; si < g->ai_world.requested_sfx_count; ++si) {
+        play_sfx(g, g->ai_world.requested_sfx[si]);
+    }
+    if (g->ai_world.hero_idx >= 0 && g->ai_world.hero_idx < g->ai_world.actor_count) {
+        const bt_ai_actor *H = &g->ai_world.actors[g->ai_world.hero_idx];
+        float vm_vy = (float)H->vy / 65536.0f;
+        if (vm_vy > g->vy + 1.5f) {
+            g->vy = vm_vy;
+            g->on_ground = 0;
+        }
+    }
+    for (int i = 0; i < g->prop_3dd_count; ++i) {
+        bt_prop_3dd *P = &g->props_3dd[i];
+        if (P->vm_idx >= 0 && P->vm_idx < g->ai_world.actor_count) {
+            bt_ai_actor *PA = &g->ai_world.actors[P->vm_idx];
+            P->x += (float)PA->vx / 65536.0f;
+            P->y += (float)PA->vy / 65536.0f;
+            P->z += (float)PA->vz / 65536.0f;
+            PA->x = (int32_t)(P->x * 65536.0f);
+            PA->y = (int32_t)(P->y * 65536.0f);
+            PA->z = (int32_t)(P->z * 65536.0f);
+        }
+    }
+    if (g->ai_world.requested_level_id == 68) {
+        g->ai_world.requested_level_id = -1;
+        complete_current_stage(g);
+        return;
+    }
+
+    /* Interactive AIAI props: springs, checkpoints, switches, goal, hazards */
+    for (int i = 0; i < g->stage_prop_count; ++i) {
+        bt_stage_prop *SP = &g->stage_props[i];
+        float dx = fabsf(g->px - SP->x);
+        float dy = fabsf(g->py - SP->y);
+        float dz = fabsf(g->pz - SP->z);
+        if (dx < h_rad_x + 18.0f && dz < h_rad_z + 18.0f && dy < h_tall + 24.0f) {
+            if (SP->vm_idx >= 0 && SP->vm_idx < g->ai_world.actor_count) {
+                g->ai_world.actors[SP->vm_idx].flags |= 0x800u; /* bit11 touch for -AICODE- loop */
+                bt_ai_world_send_event(&g->ai_world, SP->vm_idx, 1);
+            }
+            if (SP->role == BT_AI_SPRING) {
+                g->vy = 18.0f;
+                g->on_ground = 0;
+                play_sfx(g, 0);
+            } else if (SP->role == BT_AI_CHECKPOINT && !SP->triggered) {
+                SP->triggered = 1;
+                g->spawn_x = SP->x; g->spawn_y = SP->y; g->spawn_z = SP->z;
+                play_sfx(g, 3);
+            } else if (SP->role == BT_AI_SWITCH && !SP->triggered) {
+                SP->triggered = 1;
+                g->save.score += 500u;
+                play_sfx(g, 2);
+            } else if (SP->role == BT_AI_GOAL) {
+                complete_current_stage(g);
+                return;
+            }
+        }
+    }
+
+    for (int i = 0; i < g->coin_count; ++i) {
+        if (g->coins[i].collected) continue;
+        float dx = fabsf(g->px - g->coins[i].x);
+        float dy = fabsf((g->py + h_tall * 0.5f) - g->coins[i].y);
+        float dz = fabsf(g->pz - g->coins[i].z);
+        if (dx < h_rad_x + 12.0f && dy < h_tall + 12.0f && dz < h_rad_z + 12.0f) {
+            g->coins[i].collected = 1;
+            g->coins_collected++;
+            if ((g->coins[i].role == BT_AI_HEART || g->coins[i].role == BT_AI_BUGJUICE) && g->hp < 5) {
+                g->hp++;
+            }
+            g->save.score += (g->coins[i].role == BT_AI_HEART) ? 250u : 100u;
+            play_sfx(g, 3);
+        }
+    }
+
+    int boss_alive = 0;
+    for (int i = 0; i < g->enemy_count; ++i) {
+        bt_enemy *E = &g->enemies[i];
+        if (!E->alive) continue;
+        if (E->is_boss) boss_alive = 1;
+        E->x += E->vx;
+        if (fabsf(E->x - E->home_x) > 72.0f) E->vx = -E->vx;
+
+        float ex_rad = 22.0f, ez_rad = 22.0f, ey_tall = 48.0f;
+        const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
+        bt_col_box ebox;
+        if (esp && bt_sprite_col_box(esp, bt_sprite_seq_frame(esp, 0u, g->total_frames), &ebox)) {
+            ex_rad = (ebox.max_x - ebox.min_x) * 0.5f + 8.0f;
+            ez_rad = (ebox.max_z - ebox.min_z) * 0.5f + 8.0f;
+            ey_tall = (ebox.max_y - ebox.min_y) + 8.0f;
+        }
+
+        float dx = fabsf(g->px - E->x);
+        float dz = fabsf(g->pz - E->z);
+        float dy = fabsf(g->py - E->y);
+        if (dx < h_rad_x + ex_rad && dz < h_rad_z + ez_rad && dy < (h_tall + ey_tall) * 0.5f) {
+            if (g->vy < -0.5f || g->attack_timer > 0 || g->autoplay) {
+                E->hp--;
+                g->vy = 8.5f;
+                play_sfx(g, 4);
+                if (E->hp <= 0) {
+                    E->alive = 0;
+                    g->enemies_defeated++;
+                    g->save.score += E->is_boss ? 2500u : 250u;
+                }
+            } else if (g->invuln_timer == 0) {
+                g->hp--;
+                g->invuln_timer = 45;
+                if (g->hp <= 0) {
+                    g->hp = 3;
+                    if (g->save.lives > 1u) g->save.lives--;
+                    g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
+                    g->vx = g->vy = g->vz = 0.0f;
+                    return;
+                }
+            }
+        }
+    }
+
+    float gdx = g->px - g->goal_x;
+    float gdz = g->pz - g->goal_z;
+    const bt_level_entry *lev = bt_level_get(g->current_level_id);
+    if (lev && lev->kind == BT_KIND_BOSS) {
+        if (!boss_alive) complete_current_stage(g);
+    } else if (gdx * gdx + gdz * gdz < 64.0f * 64.0f) {
+        complete_current_stage(g);
+    }
+}
+
+void bt_game_step(bt_game *g, uint32_t pad_buttons) {
+    if (!g) return;
+    bt_pad_update(&g->pad, pad_buttons);
+    g->total_frames++;
+    g->mode_timer++;
+
+    switch (g->mode) {
+        case BT_MODE_LEGALS:
+            if (g->mode_timer > (g->autoplay ? 18u : 120u) ||
+                (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
+                bt_game_start_avi(g, 0, BT_MODE_TITLE, 18);
+            }
+            break;
+
+        case BT_MODE_FMV:
+            g->avi_tick++;
+            if ((g->avi_tick % 4u) == 0u) bt_duck_avi_step(&g->avi);
+            if (g->avi.done || (g->autoplay && g->mode_timer > 36u) ||
+                (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
+                free_avi_assets(g);
+                if (g->avi_next_level_id >= 0) bt_game_load_level(g, g->avi_next_level_id);
+                else g->mode = g->avi_next_mode;
+            }
+            break;
+
+        case BT_MODE_TITLE: {
+            const int nitems = 7;
+            if (g->pad.pressed & BT_PAD_UP)   g->title_cursor = (g->title_cursor + nitems - 1) % nitems;
+            if (g->pad.pressed & BT_PAD_DOWN) g->title_cursor = (g->title_cursor + 1) % nitems;
+            if (g->title_cursor == 2 && (g->pad.pressed & (BT_PAD_LEFT | BT_PAD_RIGHT))) {
+                g->save.hero = (g->save.hero + ((g->pad.pressed & BT_PAD_RIGHT) ? 1u : 2u)) % 3u;
+            }
+            if ((g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C)) ||
+                (g->autoplay && g->mode_timer > 18u)) {
+                int sel = g->autoplay ? 0 : g->title_cursor;
+                if (sel == 0) {
+                    int ncamp = 0;
+                    const int *camp = bt_campaign_order(&ncamp);
+                    int lid = camp[g->current_campaign_idx % ncamp];
+                    const bt_level_entry *lev = bt_level_get(lid);
+                    if (lev && lev->intro_avi >= 0) bt_game_start_avi(g, lev->intro_avi, BT_MODE_PLAYING, lid);
+                    else bt_game_load_level(g, lid);
+                } else if (sel == 1) {
+                    g->mode = BT_MODE_WORLDSEL;
+                } else if (sel == 2) {
+                    g->save.hero = (g->save.hero + 1u) % 3u;
+                } else if (sel == 3) {
+                    g->return_mode = BT_MODE_TITLE;
+                    g->mode = BT_MODE_OPTIONS;
+                } else if (sel == 4) {
+                    bt_game_load_level(g, 0);
+                } else if (sel == 5) {
+                    bt_game_load_level(g, 61);
+                } else if (sel == 6) {
+                    bt_game_load_level(g, 71);
+                }
+            }
+            break;
+        }
+
+        case BT_MODE_WORLDSEL: {
+            if (g->pad.pressed & BT_PAD_UP)    g->world_cursor = (g->world_cursor + BT_WORLD_COUNT - 1) % BT_WORLD_COUNT;
+            if (g->pad.pressed & BT_PAD_DOWN)  g->world_cursor = (g->world_cursor + 1) % BT_WORLD_COUNT;
+            if (g->pad.pressed & BT_PAD_LEFT)  g->stage_in_world_cursor = (g->stage_in_world_cursor + 3) % 4;
+            if (g->pad.pressed & BT_PAD_RIGHT) g->stage_in_world_cursor = (g->stage_in_world_cursor + 1) % 4;
+            if (g->pad.pressed & BT_PAD_C) {
+                g->mode = BT_MODE_TITLE;
+            } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
+                const bt_world_def *w = bt_world_get(g->world_cursor);
+                if (w) {
+                    int lid = w->stages[g->stage_in_world_cursor & 3];
+                    g->current_campaign_idx = g->world_cursor * 4 + (g->stage_in_world_cursor & 3);
+                    bt_game_load_level(g, lid);
+                }
+            }
+            break;
+        }
+
+        case BT_MODE_OPTIONS: {
+            if (g->pad.pressed & BT_PAD_UP)   g->options_cursor = (g->options_cursor + 3) % 4;
+            if (g->pad.pressed & BT_PAD_DOWN) g->options_cursor = (g->options_cursor + 1) % 4;
+            int lr = (g->pad.pressed & BT_PAD_RIGHT) ? 1 : ((g->pad.pressed & BT_PAD_LEFT) ? -1 : 0);
+            if (lr != 0 || (g->pad.pressed & (BT_PAD_A | BT_PAD_B))) {
+                if (g->options_cursor == 0) {
+                    g->music_on = !g->music_on;
+                    if (!g->music_on) emit_audio(g, BT_AUDIO_STOP, 0, NULL, NULL, 0, 0, 0);
+                } else if (g->options_cursor == 1) {
+                    g->stereo_on = !g->stereo_on;
+                } else if (g->options_cursor == 2) {
+                    int v = (int)g->volume + (lr != 0 ? lr : 1);
+                    if (v < 0) v = 0;
+                    if (v > 15) v = 15;
+                    g->volume = (unsigned)v;
+                } else if (g->options_cursor == 3) {
+                    g->mode = g->return_mode;
+                }
+            }
+            if (g->pad.pressed & (BT_PAD_C | BT_PAD_START)) g->mode = g->return_mode;
+            break;
+        }
+
+        case BT_MODE_CHEAT: {
+            if (g->pad.pressed & BT_PAD_UP)   g->cheat_cursor = (g->cheat_cursor + 4) % 5;
+            if (g->pad.pressed & BT_PAD_DOWN) g->cheat_cursor = (g->cheat_cursor + 1) % 5;
+            int lr = (g->pad.pressed & BT_PAD_RIGHT) ? 1 : ((g->pad.pressed & BT_PAD_LEFT) ? -1 : 0);
+            if (g->pad.pressed & BT_PAD_L) lr = -10;
+            if (g->pad.pressed & BT_PAD_R) lr = +10;
+
+            if (g->cheat_cursor == 0 && lr != 0) {
+                g->cheat_level_id += lr;
+                while (g->cheat_level_id < 1) g->cheat_level_id += 72;
+                while (g->cheat_level_id > 72) g->cheat_level_id -= 72;
+            } else if (g->cheat_cursor == 1 && lr != 0) {
+                g->save.hero = (g->save.hero + (lr > 0 ? 1u : 2u)) % 3u;
+            } else if (g->cheat_cursor == 2) {
+                if (lr != 0) g->cheat_sound_id = (g->cheat_sound_id + lr + 103) % 103;
+                if (g->pad.pressed & (BT_PAD_A | BT_PAD_B)) play_sfx(g, g->cheat_sound_id);
+            } else if (g->cheat_cursor == 3) {
+                if (lr != 0) {
+                    g->cheat_music_id += (lr > 0 ? 1 : -1);
+                    if (g->cheat_music_id < 2) g->cheat_music_id = 12;
+                    if (g->cheat_music_id > 12) g->cheat_music_id = 2;
+                }
+                if (g->pad.pressed & (BT_PAD_A | BT_PAD_B)) {
+                    emit_audio(g, BT_AUDIO_CDDA, g->cheat_music_id, NULL, NULL, 0, 44100u, 2u);
+                }
+            } else if (g->cheat_cursor == 4 && (lr != 0 || (g->pad.pressed & (BT_PAD_A | BT_PAD_B)))) {
+                g->fly_cheat = !g->fly_cheat;
+            }
+
+            if (g->pad.pressed & BT_PAD_START) bt_game_load_level(g, g->cheat_level_id);
+            else if (g->pad.pressed & BT_PAD_C) bt_game_load_level(g, 18);
+            break;
+        }
+
+        case BT_MODE_LOADING:
+            if (g->mode_timer > (g->autoplay ? 10u : 75u) ||
+                (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
+                g->mode = BT_MODE_PLAYING;
+                g->mode_timer = 0;
+            }
+            break;
+
+        case BT_MODE_PLAYING:
+            step_playing(g);
+            break;
+
+        case BT_MODE_LEVSCORE:
+            if (g->mode_timer > (g->autoplay ? 15u : 120u) ||
+                (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
+                int ncamp = 0;
+                const int *camp = bt_campaign_order(&ncamp);
+                if (g->current_campaign_idx >= ncamp) {
+                    g->mode = BT_MODE_COMPLETE;
+                } else {
+                    int next_lid = camp[g->current_campaign_idx];
+                    const bt_level_entry *nlev = bt_level_get(next_lid);
+                    if (nlev && nlev->intro_avi >= 0 && (g->current_campaign_idx % 4) == 0) {
+                        bt_game_start_avi(g, nlev->intro_avi, BT_MODE_PLAYING, next_lid);
+                    } else {
+                        bt_game_load_level(g, next_lid);
+                    }
+                }
+            }
+            break;
+
+        case BT_MODE_SLIDE:
+            g->slide_timer++;
+            if (g->slide_timer > (g->autoplay ? 12u : 150u) ||
+                (g->pad.pressed & (BT_PAD_A | BT_PAD_B | BT_PAD_RIGHT))) {
+                g->slide_timer = 0;
+                g->slide_index++;
+                if (g->slide_index >= g->slide_count || (g->autoplay && g->slide_index >= 3u)) {
+                    if (g->current_level_id == 71) g->mode = BT_MODE_COMPLETE;
+                    else bt_game_load_level(g, 18);
+                } else {
+                    const bt_bff_chunk *pch = bt_bff_find(&g->bff, "PRGB", g->slide_index);
+                    if (pch && pch->count > 0 && bt_prgb_decode(pch->items[0], pch->sizes[0], &g->prgb) == 0) {
+                        g->prgbs_decoded++;
+                    }
+                }
+            } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_C)) {
+                bt_game_load_level(g, 18);
+            }
+            break;
+
+        case BT_MODE_COMPLETE:
+            if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
+                g->current_campaign_idx = 0;
+                bt_game_load_level(g, 18);
+            }
+            break;
+    }
+}
+
+static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
+                          uint8_t r1, uint8_t g1, uint8_t b1) {
+    for (unsigned y = 0; y < BT_FB_H; ++y) {
+        uint8_t r = (uint8_t)(r0 + ((int)(r1 - r0) * (int)y) / (int)BT_FB_H);
+        uint8_t g = (uint8_t)(g0 + ((int)(g1 - g0) * (int)y) / (int)BT_FB_H);
+        uint8_t b = (uint8_t)(b0 + ((int)(b1 - b0) * (int)y) / (int)BT_FB_H);
+        for (unsigned x = 0; x < BT_FB_W; ++x) {
+            uint8_t *p = fb + ((size_t)y * BT_FB_W + x) * 4u;
+            p[0] = r; p[1] = g; p[2] = b; p[3] = 255u;
+        }
+    }
+}
+
+void bt_game_render(bt_game *g) {
+    if (!g) return;
+    static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
+
+    if (g->mode == BT_MODE_FMV && g->avi.rgba) {
+        memcpy(g->fb, g->avi.rgba, sizeof(g->fb));
+        if (g->show_hud) {
+            const bt_avi_entry *ae = bt_avi_get(g->current_avi_id);
+            char buf[96];
+            snprintf(buf, sizeof(buf), "FMV: %s  [%u/%u]  START=SKIP",
+                     ae ? ae->filename : "AVI", g->avi.cur_frame, g->avi.frame_count);
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, BT_FB_H - 14, BT_FB_W, 14, 0, 0, 0, 160);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 6, BT_FB_H - 11, buf, 240, 220, 120);
+        }
+        return;
+    }
+
+    if ((g->mode == BT_MODE_LOADING || g->mode == BT_MODE_SLIDE) && g->prgb.valid) {
+        memcpy(g->fb, g->prgb.rgba, sizeof(g->fb));
+        if (g->show_hud) {
+            const bt_level_entry *lev = bt_level_get(g->current_level_id);
+            char buf[96];
+            if (g->mode == BT_MODE_LOADING) {
+                snprintf(buf, sizeof(buf), "STAGE: %s  (%s)",
+                         lev ? lev->display_name : "", g->prgb.name);
+            } else {
+                snprintf(buf, sizeof(buf), "%s  SLIDE %u/%u  (%s)",
+                         lev ? lev->display_name : "",
+                         (unsigned)(g->slide_index + 1u), (unsigned)g->slide_count, g->prgb.name);
+            }
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, BT_FB_H - 16, BT_FB_W, 16, 0, 0, 0, 175);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 8, BT_FB_H - 12, buf, 255, 240, 140);
+        }
+        return;
+    }
+
+    if (g->back.layer_count > 0) {
+        int sx = (g->mode == BT_MODE_PLAYING) ? (int)(g->px * 0.25f) : (int)(g->total_frames / 3u);
+        bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, 0);
+    } else {
+        fill_gradient(g->fb, 20, 32, 72, 10, 16, 36);
+    }
+
+    if (g->mode == BT_MODE_LEGALS) {
+        if (g->actr_count > 0) {
+            bt_sprite_blit(&g->actr_bank[0], 0, g->fb, BT_FB_W, BT_FB_H, 160, 160, 1.0f, 0);
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 18, 178, 284, 46, 0, 0, 0, 180);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, 186, "BUG TOO! (USA) MK-81040 V1.000", 255, 230, 90);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, 198, "NATIVE WINDOWS X64 C PORT", 140, 230, 255);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, 210, "PRESS START / ENTER TO CONTINUE", 220, 220, 220);
+        return;
+    }
+
+    if (g->mode == BT_MODE_TITLE) {
+        const bt_sprite_pack *logo = (g->actr_count > 1) ? &g->actr_bank[1] :
+                                     (g->actr_count > 0 ? &g->actr_bank[0] : NULL);
+        if (logo && logo->valid) {
+            uint32_t f = bt_sprite_seq_frame(logo, 0u, g->total_frames);
+            bt_sprite_blit(logo, f, g->fb, BT_FB_W, BT_FB_H, 160, 96, 0.9f, 0);
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 52, 92, 216, 118, 8, 12, 24, 205);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 106, 98, "BUG TOO! PC PORT", 255, 220, 60);
+
+        char hero_row[48];
+        snprintf(hero_row, sizeof(hero_row), "HERO: %s", k_heroes[g->save.hero % 3u]);
+        const char *items[7] = {
+            "START CAMPAIGN",
+            "WORLD SELECT (6 WORLDS)",
+            hero_row,
+            "OPTIONS",
+            "CHEAT SCREEN (72 STAGES)",
+            "ARTWORK SLIDESHOW",
+            "END CREDITS"
+        };
+        for (int i = 0; i < 7; ++i) {
+            int y = 114 + i * 13;
+            int sel = (i == g->title_cursor);
+            if (sel) {
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 60, y - 2, 200, 11, 40, 120, 220, 190);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, y, ">", 255, 255, 80);
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 74, y, items[i],
+                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
+        }
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 24, 224, "ARROWS/PAD MOVE  ENTER/Z OK  F5 UPSCALE", 180, 220, 255);
+        return;
+    }
+
+    if (g->mode == BT_MODE_WORLDSEL) {
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 22, 22, 276, 196, 8, 12, 26, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 30, "WORLD & STAGE SELECT", 255, 220, 70);
+        for (int w = 0; w < BT_WORLD_COUNT; ++w) {
+            const bt_world_def *wd = bt_world_get(w);
+            int y = 52 + w * 22;
+            int sel = (w == g->world_cursor);
+            if (sel) bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 28, y - 2, 264, 19, 30, 110, 200, 185);
+            char row[96];
+            const bt_level_entry *sl = bt_level_get(wd->stages[sel ? (g->stage_in_world_cursor & 3) : 0]);
+            snprintf(row, sizeof(row), "%d. %-14s  [%s]", w + 1, wd->name, sl ? sl->display_name : "");
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, y + 3, row,
+                                sel ? 255 : 200, sel ? 255 : 210, sel ? 110 : 225);
+        }
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 30, 196, "UP/DOWN WORLD  LEFT/RIGHT STAGE  C BACK", 170, 230, 255);
+        return;
+    }
+
+    if (g->mode == BT_MODE_OPTIONS) {
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 48, 224, 136, 8, 12, 26, 225);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 124, 58, "OPTIONS", 255, 220, 70);
+        char rows[4][48];
+        snprintf(rows[0], sizeof(rows[0]), "MUSIC (CD-DA): %s", g->music_on ? "ON" : "OFF");
+        snprintf(rows[1], sizeof(rows[1]), "AUDIO MODE:    %s", g->stereo_on ? "STEREO" : "MONO");
+        snprintf(rows[2], sizeof(rows[2]), "VOLUME:        %u / 15", g->volume);
+        snprintf(rows[3], sizeof(rows[3]), "BACK");
+        for (int i = 0; i < 4; ++i) {
+            int y = 84 + i * 20;
+            int sel = (i == g->options_cursor);
+            if (sel) bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 58, y - 3, 204, 15, 35, 115, 210, 190);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 68, y, rows[i], sel ? 255 : 210, 240, sel ? 120 : 230);
+        }
+        return;
+    }
+
+    if (g->mode == BT_MODE_CHEAT) {
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 18, 28, 284, 178, 8, 14, 30, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 104, 40, "CHEAT SCREEN", 255, 230, 70);
+        const bt_level_entry *cl = bt_level_get(g->cheat_level_id);
+        char rows[5][64];
+        snprintf(rows[0], sizeof(rows[0]), "LEVEL: %d - %s", g->cheat_level_id, cl ? cl->bff_name : "?");
+        snprintf(rows[1], sizeof(rows[1]), "HERO: %s", k_heroes[g->save.hero % 3u]);
+        snprintf(rows[2], sizeof(rows[2]), "SOUND TEST: %d (A/B PLAY)", g->cheat_sound_id);
+        snprintf(rows[3], sizeof(rows[3]), "MUSIC TEST: TRACK %02d (A/B)", g->cheat_music_id);
+        snprintf(rows[4], sizeof(rows[4]), "FLY CHEAT: %s", g->fly_cheat ? "ON" : "OFF");
+        for (int i = 0; i < 5; ++i) {
+            int y = 68 + i * 20;
+            int sel = (i == g->cheat_cursor);
+            if (sel) {
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 26, y - 3, 268, 15, 45, 120, 210, 190);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 30, y, ">", 255, 255, 80);
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 42, y, rows[i], sel ? 255 : 220, 240, sel ? 120 : 230);
+        }
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 26, 182, "START=LAUNCH LEVEL  L/R=+-10  C=TITLE", 170, 230, 255);
+        return;
+    }
+
+    if (g->mode == BT_MODE_LEVSCORE) {
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 46, 252, 140, 10, 14, 30, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 58, "STAGE CLEAR!", 110, 255, 130);
+        char buf[64];
+        snprintf(buf, sizeof(buf), "COINS COLLECTED: %d / %d", g->coins_collected, g->coin_count);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 86, buf, 255, 230, 90);
+        snprintf(buf, sizeof(buf), "ENEMIES CLEARED: %d", g->enemies_defeated);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 104, buf, 220, 230, 255);
+        snprintf(buf, sizeof(buf), "TOTAL SCORE:     %u", g->save.score);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 122, buf, 140, 255, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 158, "PRESS START FOR NEXT STAGE", 255, 255, 180);
+        return;
+    }
+
+    if (g->mode == BT_MODE_COMPLETE) {
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 30, 62, 260, 110, 10, 16, 36, 225);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 78, "CONGRATULATIONS! BUG TOO! CLEAR!", 255, 230, 80);
+        char buf[64];
+        snprintf(buf, sizeof(buf), "FINAL SCORE: %u   COINS: %u", g->save.score, g->save.coins);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 104, buf, 140, 255, 190);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 138, "PRESS START TO RETURN TO TITLE", 220, 230, 255);
+        return;
+    }
+
+    /* BT_MODE_PLAYING: Z-buffer BMAP (FUN_06006ee0 culling) + .3DD models + APC actors + Hero */
+    bt_bmap_camera cam;
+    cam.yaw = g->cam_yaw;
+    cam.pitch = -0.22f;
+    cam.fov = 220.0f;
+    cam.wireframe = g->wireframe;
+    cam.cam_x = g->px - sinf(g->cam_yaw) * 230.0f;
+    cam.cam_y = g->py + 105.0f;
+    cam.cam_z = g->pz - cosf(g->cam_yaw) * 230.0f;
+
+    for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
+    if (g->bmap.valid) {
+        bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+    }
+
+    /* Render real .3DD platforms/objects sharing the Z-buffer */
+    for (int i = 0; i < g->prop_3dd_count; ++i) {
+        const bt_prop_3dd *P = &g->props_3dd[i];
+        if (P->model_idx < 0 || P->model_idx >= g->model_3dd_count) continue;
+        float dx = P->x - cam.cam_x;
+        float dz = P->z - cam.cam_z;
+        if (dx * dx + dz * dz > 1400.0f * 1400.0f) continue;
+        bt_model_3dd_render_z(&g->model_bank[P->model_idx], &g->bmap, &cam,
+                              P->x, P->y, P->z, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+    }
+
+    float sx, sy, depth;
+    if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->goal_x, g->goal_y + 32.0f, g->goal_z, &sx, &sy, &depth) &&
+        depth < 1400.0f) {
+        int rad = (int)(3200.0f / depth);
+        if (rad < 6) rad = 6;
+        if (rad > 28) rad = 28;
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - rad / 2, (int)sy - rad * 2, rad, rad * 2, 70, 255, 140, 210);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, (int)sx - 12, (int)sy - rad * 2 - 10, "GOAL", 160, 255, 160);
+    }
+
+    for (int i = 0; i < g->stage_prop_count; ++i) {
+        const bt_stage_prop *SP = &g->stage_props[i];
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, SP->x, SP->y, SP->z, &sx, &sy, &depth) &&
+            depth < 1100.0f) {
+            const bt_sprite_pack *psp = bt_game_find_actor_sprite(g, SP->actor_id);
+            if (psp) {
+                uint32_t fr = bt_sprite_seq_frame(psp, 0u, g->total_frames);
+                bt_sprite_blit_z(psp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                                 (int)sx, (int)sy, depth, 180.0f / depth, 0);
+            }
+        }
+    }
+
+    for (int i = 0; i < g->coin_count; ++i) {
+        if (g->coins[i].collected) continue;
+        float bob = sinf((float)g->total_frames * 0.12f + (float)i) * 5.0f;
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->coins[i].x, g->coins[i].y + bob, g->coins[i].z,
+                            &sx, &sy, &depth) && depth < 1100.0f) {
+            const bt_sprite_pack *csp = bt_game_find_actor_sprite(g, g->coins[i].actor_id);
+            if (csp) {
+                uint32_t fr = bt_sprite_seq_frame(csp, 0u, g->total_frames + (uint32_t)i * 3u);
+                bt_sprite_blit_z(csp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                                 (int)sx, (int)sy, depth, 160.0f / depth, 0);
+            } else {
+                int sz = (int)(1600.0f / depth);
+                if (sz < 4) sz = 4;
+                if (sz > 14) sz = 14;
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - sz / 2, (int)sy - sz / 2, sz, sz,
+                                   g->coins[i].role == BT_AI_HEART ? 255 : 255,
+                                   g->coins[i].role == BT_AI_HEART ? 70  : 220,
+                                   g->coins[i].role == BT_AI_HEART ? 90  : 40, 240);
+            }
+        }
+    }
+
+    for (int i = 0; i < g->enemy_count; ++i) {
+        const bt_enemy *E = &g->enemies[i];
+        if (!E->alive) continue;
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, E->x, E->y, E->z, &sx, &sy, &depth) &&
+            depth < 1200.0f) {
+            float sc = (E->is_boss ? 260.0f : 190.0f) / depth;
+            const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
+            if (esp) {
+                uint32_t fr = bt_sprite_seq_frame(esp, 0u, g->total_frames + (uint32_t)i * 7u);
+                bt_sprite_blit_z(esp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                                 (int)sx, (int)sy, depth, sc, E->vx < 0.0f);
+            } else {
+                int w = E->is_boss ? 26 : 16;
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - w / 2, (int)sy - w, w, w, 230, 60, 80, 235);
+            }
+            if (E->is_boss) {
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 20, (int)sy - 48, E->hp * 8, 5, 255, 70, 70, 240);
+            }
+        }
+    }
+
+    if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py, g->pz, &sx, &sy, &depth)) {
+        float sc = 220.0f / depth;
+        if (g->hero_spr.valid) {
+            uint32_t fr = current_hero_frame(g);
+            bt_sprite_blit_z(&g->hero_spr, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                             (int)sx, (int)sy, depth, sc, g->flip_x);
+        } else {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 10, (int)sy - 24, 20, 24, 80, 230, 90, 255);
+        }
+        if (g->attack_timer > 0) {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 18, (int)sy - 26, 36, 4, 255, 245, 90, 220);
+        }
+    }
+
+    if (g->show_hud) {
+        const bt_level_entry *lev = bt_level_get(g->current_level_id);
+        char hud[128];
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, 0, BT_FB_W, 18, 0, 0, 0, 150);
+        snprintf(hud, sizeof(hud), "%-14s  HP:%d  L:%u  C:%d/%d  S:%u",
+                 lev ? lev->display_name : "", g->hp, g->save.lives,
+                 g->coins_collected, g->coin_count, g->save.score);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 4, 5, hud, 255, 245, 160);
+        if (g->paused) {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 96, 100, 128, 34, 0, 0, 0, 215);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 134, 112, "PAUSED", 255, 230, 80);
+        }
+    }
+}
