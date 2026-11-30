@@ -622,7 +622,9 @@ static void step_playing(bt_game *g) {
     float h_rad_z = (hbox.max_z - hbox.min_z) * 0.5f + 16.0f;
     float h_tall  = (hbox.max_y - hbox.min_y);
 
-    /* Sync Hero to AI VM and step all -AICODE- bytecode scripts */
+    /* Sync Hero + Joypad to AI VM and step all -AICODE- bytecode scripts */
+    g->ai_world.btn_held = g->pad.held;
+    g->ai_world.btn_pressed = g->pad.pressed;
     if (g->ai_world.hero_idx >= 0 && g->ai_world.hero_idx < g->ai_world.actor_count) {
         bt_ai_actor *H = &g->ai_world.actors[g->ai_world.hero_idx];
         H->x = (int32_t)(g->px * 65536.0f);
@@ -713,8 +715,28 @@ static void step_playing(bt_game *g) {
         bt_enemy *E = &g->enemies[i];
         if (!E->alive) continue;
         if (E->is_boss) boss_alive = 1;
-        E->x += E->vx;
-        if (fabsf(E->x - E->home_x) > 72.0f) E->vx = -E->vx;
+        if (E->vm_idx >= 0 && E->vm_idx < g->ai_world.actor_count) {
+            bt_ai_actor *EA = &g->ai_world.actors[E->vm_idx];
+            if (EA->vx != 0 || EA->vz != 0) {
+                float avx = (float)EA->vx / 65536.0f;
+                float avz = (float)EA->vz / 65536.0f;
+                if (avx >  6.0f) avx =  6.0f;
+                if (avx < -6.0f) avx = -6.0f;
+                if (avz >  6.0f) avz =  6.0f;
+                if (avz < -6.0f) avz = -6.0f;
+                E->x += avx;
+                E->z += avz;
+            } else {
+                E->x += E->vx;
+            }
+            if (fabsf(E->x - E->home_x) > 72.0f) E->vx = -E->vx;
+            EA->x = (int32_t)(E->x * 65536.0f);
+            EA->y = (int32_t)(E->y * 65536.0f);
+            EA->z = (int32_t)(E->z * 65536.0f);
+        } else {
+            E->x += E->vx;
+            if (fabsf(E->x - E->home_x) > 72.0f) E->vx = -E->vx;
+        }
 
         float ex_rad = 22.0f, ez_rad = 22.0f, ey_tall = 48.0f;
         const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
@@ -1183,7 +1205,11 @@ void bt_game_render(bt_game *g) {
             depth < 1100.0f) {
             const bt_sprite_pack *psp = bt_game_find_actor_sprite(g, SP->actor_id);
             if (psp) {
-                uint32_t fr = bt_sprite_seq_frame(psp, 0u, g->total_frames);
+                uint32_t sq = 0u;
+                if (SP->vm_idx >= 0 && SP->vm_idx < g->ai_world.actor_count && psp->seq_count > 0u) {
+                    sq = (uint32_t)g->ai_world.actors[SP->vm_idx].seq_id % psp->seq_count;
+                }
+                uint32_t fr = bt_sprite_seq_frame(psp, sq, g->total_frames);
                 bt_sprite_blit_z(psp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
                                  (int)sx, (int)sy, depth, 180.0f / depth, 0);
             }
@@ -1220,9 +1246,16 @@ void bt_game_render(bt_game *g) {
             float sc = (E->is_boss ? 260.0f : 190.0f) / depth;
             const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
             if (esp) {
-                uint32_t fr = bt_sprite_seq_frame(esp, 0u, g->total_frames + (uint32_t)i * 7u);
+                uint32_t sq = 0u;
+                int eflip = (E->vx < 0.0f);
+                if (E->vm_idx >= 0 && E->vm_idx < g->ai_world.actor_count) {
+                    const bt_ai_actor *EA = &g->ai_world.actors[E->vm_idx];
+                    if (esp->seq_count > 0u) sq = (uint32_t)EA->seq_id % esp->seq_count;
+                    if (EA->vx != 0) eflip = (EA->vx < 0);
+                }
+                uint32_t fr = bt_sprite_seq_frame(esp, sq, g->total_frames + (uint32_t)i * 7u);
                 bt_sprite_blit_z(esp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
-                                 (int)sx, (int)sy, depth, sc, E->vx < 0.0f);
+                                 (int)sx, (int)sy, depth, sc, eflip);
             } else {
                 int w = E->is_boss ? 26 : 16;
                 bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - w / 2, (int)sy - w, w, w, 230, 60, 80, 235);
@@ -1250,11 +1283,17 @@ void bt_game_render(bt_game *g) {
     if (g->show_hud) {
         const bt_level_entry *lev = bt_level_get(g->current_level_id);
         char hud[128];
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, 0, BT_FB_W, 18, 0, 0, 0, 150);
-        snprintf(hud, sizeof(hud), "%-14s  HP:%d  L:%u  C:%d/%d  S:%u",
-                 lev ? lev->display_name : "", g->hp, g->save.lives,
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, 0, BT_FB_W, 18, 0, 0, 0, 165);
+        for (int hi = 0; hi < 5; ++hi) {
+            uint8_t r = (hi < g->hp) ? 255 : 70;
+            uint8_t gg = (hi < g->hp) ? 70 : 40;
+            uint8_t b = (hi < g->hp) ? 85 : 50;
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 4 + hi * 8, 5, 6, 8, r, gg, b, 240);
+        }
+        snprintf(hud, sizeof(hud), "%-12s  x%u   %d/%d  %06u",
+                 lev ? lev->display_name : "", g->save.lives,
                  g->coins_collected, g->coin_count, g->save.score);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 4, 5, hud, 255, 245, 160);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 5, hud, 255, 245, 160);
         if (g->paused) {
             bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 96, 100, 128, 34, 0, 0, 0, 215);
             bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 134, 112, "PAUSED", 255, 230, 80);

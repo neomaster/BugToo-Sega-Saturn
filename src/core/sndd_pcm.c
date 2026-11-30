@@ -6,71 +6,108 @@ static uint16_t rd_be16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
 }
 
-static void add_tone_bank_clips(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out) {
-    if (!ton || ton_size < 0x40u || out->clip_count >= BT_SNDD_MAX_CLIPS) return;
-    /* Standard Sega Saturn SCSP .TON header:
-     *   0x00: mixer_off (u16)
-     *   0x02: vl_off (u16)
-     *   0x04: peg_off (u16)
-     *   0x06: plfo_off (u16)
-     *   0x08..: voice offsets (u16[]) up to mixer_off
-     * Each voice has layer entries containing PCM start offset (20-bit) and length.
-     * For robust extraction without SCSP DSP emulation, scan valid voice layer headers
-     * and fall back to PCM wave payload spans past the voice table.
-     */
-    uint16_t mixer_off = rd_be16(ton + 0);
-    uint16_t voice0 = rd_be16(ton + 8);
-    if (mixer_off < 0x10u || mixer_off >= ton_size || voice0 < mixer_off || voice0 >= ton_size) {
-        /* Raw PCM8 payload fallback */
-        size_t start = ton_size > 0x200u ? 0x200u : 0u;
-        size_t len = ton_size - start;
-        if (len > 16384u) len = 16384u;
-        if (len >= 512u && out->clip_count < BT_SNDD_MAX_CLIPS) {
-            int8_t *buf = (int8_t *)malloc(len);
-            if (buf) {
-                memcpy(buf, ton + start, len);
-                out->clips[out->clip_count].pcm8 = buf;
-                out->clips[out->clip_count].length = len;
-                out->clips[out->clip_count].sample_rate = 11025u;
-                out->clip_count++;
-            }
-        }
-        return;
-    }
+static uint32_t rd_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
 
+static int is_valid_ton_header(const uint8_t *ton, size_t ton_size) {
+    if (!ton || ton_size < 0x20u) return 0;
+    uint16_t mixer_off = rd_be16(ton + 0u);
+    uint16_t vl_off    = rd_be16(ton + 2u);
+    uint16_t peg_off   = rd_be16(ton + 4u);
+    uint16_t plfo_off  = rd_be16(ton + 6u);
+    if (mixer_off < 0x10u || (mixer_off & 1u) != 0u) return 0;
+    return mixer_off < vl_off && vl_off < peg_off && peg_off < plfo_off &&
+           (size_t)plfo_off < ton_size;
+}
+
+static void add_ton_bank(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out) {
+    if (!is_valid_ton_header(ton, ton_size) || out->clip_count >= BT_SNDD_MAX_CLIPS) return;
+    uint16_t mixer_off = rd_be16(ton + 0u);
     size_t nvoices = (size_t)(mixer_off - 8u) / 2u;
-    if (nvoices > 24u) nvoices = 24u;
+    if (nvoices > 256u) nvoices = 256u;
+
+    uint32_t seen_sa[BT_SNDD_MAX_CLIPS];
+    size_t   seen_len[BT_SNDD_MAX_CLIPS];
+    int      seen_count = 0;
+
     for (size_t vi = 0; vi < nvoices && out->clip_count < BT_SNDD_MAX_CLIPS; ++vi) {
         uint16_t voff = rd_be16(ton + 8u + vi * 2u);
-        if ((size_t)voff + 36u > ton_size) continue;
-        /* Saturn SCSP voice layer 0 starts at voff + 4; +0x04..+0x07 holds start addr (low 19 bits),
-         * +0x0A..+0x0B holds loop_end (sample count). */
-        const uint8_t *lay = ton + voff + 4u;
-        uint32_t sa = (((uint32_t)lay[3] & 0x0Fu) << 16) | ((uint32_t)lay[4] << 8) | (uint32_t)lay[5];
-        uint16_t lea = rd_be16(lay + 8u);
-        int is_8bit = (lay[3] & 0x10u) != 0;
-        size_t byte_len = is_8bit ? (size_t)lea : (size_t)lea * 2u;
-        if (sa >= 0x40u && byte_len >= 256u && byte_len <= 65536u && (size_t)sa + byte_len <= ton_size) {
-            if (is_8bit) {
-                int8_t *buf = (int8_t *)malloc(byte_len);
-                if (buf) {
-                    memcpy(buf, ton + sa, byte_len);
-                    out->clips[out->clip_count].pcm8 = buf;
-                    out->clips[out->clip_count].length = byte_len;
-                    out->clips[out->clip_count].sample_rate = 11025u;
-                    out->clip_count++;
+        if ((size_t)voff + 4u > ton_size) continue;
+        /* Saturn .TON voice header: +2 is signed (n_layers - 1); 0xFF means empty/unused voice */
+        int8_t nl_m1 = (int8_t)ton[voff + 2u];
+        if (nl_m1 < 0) continue;
+        int n_layers = (int)nl_m1 + 1;
+        if (n_layers > 16) n_layers = 16;
+
+        for (int li = 0; li < n_layers && out->clip_count < BT_SNDD_MAX_CLIPS; ++li) {
+            size_t lo = (size_t)voff + 4u + (size_t)li * 32u;
+            if (lo + 32u > ton_size) break;
+            const uint8_t *lay = ton + lo;
+            /* Ignore SCSP dummy/sentinel address tags (e.g. 0xF0200) */
+            if ((lay[2] & 0x80u) != 0u) continue;
+
+            uint32_t sa = (((uint32_t)lay[3] & 0x0Fu) << 16) |
+                          ((uint32_t)lay[4] << 8) | (uint32_t)lay[5];
+            uint16_t lea = rd_be16(lay + 8u);
+            int is_8bit = (lay[3] & 0x10u) != 0u;
+            size_t byte_len = is_8bit ? (size_t)lea : (size_t)lea * 2u;
+            if (sa < 0x20u || byte_len < 128u || byte_len > 131072u ||
+                (size_t)sa + byte_len > ton_size) {
+                continue;
+            }
+
+            int dup = 0;
+            for (int si = 0; si < seen_count; ++si) {
+                if (seen_sa[si] == sa && seen_len[si] == byte_len) {
+                    dup = 1;
+                    break;
                 }
+            }
+            if (dup) continue;
+            if (seen_count < BT_SNDD_MAX_CLIPS) {
+                seen_sa[seen_count] = sa;
+                seen_len[seen_count] = byte_len;
+                seen_count++;
+            }
+
+            size_t samples = is_8bit ? byte_len : (byte_len / 2u);
+            int8_t *buf = (int8_t *)malloc(samples);
+            if (!buf) continue;
+            if (is_8bit) {
+                memcpy(buf, ton + sa, samples);
             } else {
-                size_t samples = byte_len / 2u;
-                int8_t *buf = (int8_t *)malloc(samples);
-                if (buf) {
-                    for (size_t s = 0; s < samples; ++s) {
-                        buf[s] = (int8_t)ton[sa + s * 2u]; /* MSB of BE16 PCM -> signed PCM8 */
-                    }
-                    out->clips[out->clip_count].pcm8 = buf;
-                    out->clips[out->clip_count].length = samples;
-                    out->clips[out->clip_count].sample_rate = 11025u;
-                    out->clip_count++;
+                for (size_t s = 0; s < samples; ++s) {
+                    buf[s] = (int8_t)ton[sa + s * 2u];
+                }
+            }
+            out->clips[out->clip_count].pcm8 = buf;
+            out->clips[out->clip_count].length = samples;
+            out->clips[out->clip_count].sample_rate = 11025u;
+            out->clip_count++;
+        }
+    }
+}
+
+static void add_tone_bank_clips(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out) {
+    if (!ton || ton_size < 0x20u || out->clip_count >= BT_SNDD_MAX_CLIPS) return;
+    if (is_valid_ton_header(ton, ton_size)) {
+        add_ton_bank(ton, ton_size, out);
+        return;
+    }
+    /* Stage sound packs (e.g. des_m1.snd, title.snd) wrap multiple SCSP driver/SEQ/TON
+     * sub-files inside a 20-byte directory starting at +0x0C: (u32 off, u32 sz, char name[12]). */
+    if (ton_size >= 0x40u && ton[0] == 'D' && ton[1] == 0u && ton[2] == 0u && ton[3] == 0u) {
+        uint32_t first_dir_end = rd_be32(ton + 0x0Cu);
+        if (first_dir_end >= 0x20u && first_dir_end <= 0x400u && first_dir_end < ton_size) {
+            for (size_t base = 0x0Cu; base + 20u <= first_dir_end; base += 20u) {
+                uint32_t off = rd_be32(ton + base);
+                uint32_t sub_sz = rd_be32(ton + base + 4u);
+                if (off >= first_dir_end && sub_sz >= 0x20u &&
+                    (size_t)off + (size_t)sub_sz <= ton_size &&
+                    is_valid_ton_header(ton + off, sub_sz)) {
+                    add_ton_bank(ton + off, sub_sz, out);
                 }
             }
         }

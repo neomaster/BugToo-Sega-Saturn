@@ -2,6 +2,7 @@
 #include "core/bmap.h"
 #include "core/cdimage.h"
 #include "core/prgb.h"
+#include "core/sndd_pcm.h"
 #include "core/sprite_gra.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,22 @@ int main(void) {
                 bt_sprite_blit_z(&sp, fr, fb, zbuf, BT_FB_W, BT_FB_H, 160, 180, 200.0f, 1.0f, 0);
                 bt_sprite_free(&sp);
             }
+
+            /* Verify SNDD multi-bank .TON extraction (des_m1.snd ALL_BANK/DES_M1.B + vox banks) */
+            const bt_bff_chunk *sndd_ch = bt_bff_find(&arch, "SNDD", 0);
+            if (!sndd_ch || sndd_ch->count < 2) return 1;
+            bt_sndd_bank sndd;
+            if (bt_sndd_load(sndd_ch, &sndd) != 0 || sndd.clip_count < 40) {
+                fprintf(stderr, "SNDD multi-bank TON extraction too small: got %d\n", sndd.clip_count);
+                return 1;
+            }
+            for (int ci = 0; ci < sndd.clip_count; ++ci) {
+                if (!sndd.clips[ci].pcm8 || sndd.clips[ci].length < 128u || sndd.clips[ci].sample_rate < 8000u) {
+                    fprintf(stderr, "SNDD clip %d invalid\n", ci);
+                    return 1;
+                }
+            }
+            bt_sndd_free(&sndd);
         }
         bt_bmap_free(&bm);
         free(buf);

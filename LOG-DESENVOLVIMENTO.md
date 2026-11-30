@@ -112,3 +112,24 @@
   - Build MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `316.928` B, SHA-256 `6293b1f168445144abdcc23a2af026cd5e907ccedfd5b46ca2d31604b1fb6c23`).
   - **13/13 CTest aprovados** (2,55s), `btverify --scan-assets` **97/97**, `bugtoo --check` (`sfx=453`, `stages_cleared=1`) com capturas limpas (`SEGA™`, `Bug Too!`, estátuas de Anúbis e colunas em `DESERT1`).
   - Auditoria REA PE v5 (`docs/rea-bugtoo-pe-imports-v5.json`, `ev_e6834350a474ba821d12243b8c2e8d9a2965d9c771c915dffee05b1b8066a0c0`): **zero drift** vs v4 (`4` DLLs, `121` imports, `imphash a5304815df9eb76bcf72436e3526c033`).
+
+---
+
+## §10 — Etapas 7, 8 e 9 (VM `-AICODE-` Estendida, HUD/Inimigos e Áudio `.SND`/`.TON` Multi-Camada)
+
+- **Tentativa de delegação ao Claude (`claude -p`)**:
+  - Testado nos modos `acceptEdits` (Opus 5.5) e `--model sonnet` (leitura) para atualização do parser `.TON` em `src/core/sndd_pcm.c`; ambas as chamadas falharam no filtro da API Anthropic (`Details: [reasoning_extraction]`, exit code `1`), seguindo então diretamente no fluxo principal.
+- **Etapa 9 — Áudio `SNDD` Real (`src/core/sndd_pcm.h`, `src/core/sndd_pcm.c`, `tests/test_bmap_sprite.c`)**:
+  - Corrigida a leitura do cabeçalho de voz SCSP `.TON` (`n_layers = (int8_t)ton[voff + 2] + 1`, ignorando sentinelas `0xFF`/`0x80`), com iteração de múltiplas camadas `0x20` B, deduplicação `(sa, length)` e aumento de `BT_SNDD_MAX_CLIPS` para `128`.
+  - Adicionado suporte ao diretório interno de contêineres `.SND` de fase (ex.: `des_m1.snd`, extraindo `all\ALL_BANK`, `all\DES_M1.B` e bancos embarcados), removendo o antigo fallback que tocava código Motorola 68K do driver como PCM.
+  - Teste de regressão em `tests/test_bmap_sprite.c` validando `sndd.clip_count >= 40` em `DESERT1.BFF`.
+- **Etapa 7 (continuação) — Opcodes Secundários `-AICODE-` (`src/core/aiai.h`, `src/core/aiai.c`, `tests/test_3dd_aiai.c`)**:
+  - `BT_AI_EXT_COUNT` ampliado para `128` (`+0x000..+0x1FC`, preservando `+0x138..+0x1DA` como gravidade em `+0x164`).
+  - Implementados **+32 opcodes** a partir de `docs/ghidra-aiops.txt` + pools `0.BIN` (totalizando **123/185**): `0x4D..0x51`, `0x57..0x59`, `0x64..0x66`, `0x6C`, `0x71..0x73`, `0x75..0x79`, `0x7A..0x7D` (velocidade 3D e arco balístico com gravidade `+0x164`), `0x83`/`0x84` (conversão 16.16 ↔ inteiro), `0x8B` (comparação hero-self), `0x8C..0x8F` / `0x91..0x94` (desvios e sub-rotinas por botões do controle), `0x98`/`0x9B` (sequência de animação), `0xA5` (cópia da posição do herói) e `0xB5`/`0xB6`.
+  - Adicionado teste sintético determinístico em `tests/test_3dd_aiai.c` cobrindo `0xA5`, `0x83`/`0x84`, `0x4E`, `0x7C`, `0x8C`, `0x98`/`0x9B`.
+- **Etapa 8 — Integração Gameplay & HUD (`src/core/game_state.c`)**:
+  - Injeção de `pad.held`/`pad.pressed` em `ai_world`, sincronia bidirecional de velocidades/sequências `-AICODE-` nos inimigos e props, e barra HUD com indicadores visuais de HP (`5` pips) e contadores alinhados.
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `320.512` B, SHA-256 `9A199D888F51EFFD13E2A0AE8608D526064005C33148C8F01D7230EE1DBB98FC`).
+  - **13/13 CTest** aprovados em `2,43 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 sfx=453 score=1000`).
+  - Auditoria REA PE v6 (`docs/rea-bugtoo-pe-imports-v6.json`, `ev_d3eb6bac58a170f6d6075981397bc5e928fad49911e9f4c907bb3bc6217c5e8f`): **zero drift** vs v5 (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).

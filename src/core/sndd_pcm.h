@@ -10,7 +10,7 @@
  * Extracts playable signed PCM8 wave spans from BFF SNDD chunks (e.g. bugvox01 / stage SFX).
  */
 
-#define BT_SNDD_MAX_CLIPS 32
+#define BT_SNDD_MAX_CLIPS 128
 
 typedef struct {
     int8_t *pcm8;

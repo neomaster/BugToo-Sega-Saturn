@@ -191,5 +191,5 @@ rea decompile build-static\bugtoo.exe main --format json
 
 ## Resumo do Estado Atual no Roteiro
 
-- **Concluído**: Repositório público **`neomaster/BugToo-Sega-Saturn`** criado e sincronizado, Etapas 0–4, **Passos 5.1–5.5B**, **Etapa 6** e ajuste VDP2 da **Etapa 7** (`2×2` células `8×8` em `back_vdp2.c` validado em `LEGALS`/`TITLE`/`DESERT1` + `MSVC /MT /W4 /WX` 0 warnings, **13/13 CTest** em 2,55s, `btverify 97/97`, REA PE-imports v5 `ev_e6834350...` sem drift).
-- **Próximo marco (Etapa 7 — continuação)**: completar eventuais opcodes vetoriais/syscalls secundários de inimigos e realizar comparação visual quadro-a-quadro em emulador Sega Saturn.
+- **Concluído**: Repositório público **`neomaster/BugToo-Sega-Saturn`** criado e sincronizado, Etapas 0–6, **Etapa 7** (decodificação VDP2 `2×2` + expansão da VM `-AICODE-` para **123/185 opcodes**, vetores balísticos `0x7A..0x7D`, botões `0x8C..0x94`, seq `0x98`/`0x9B` e campos `+0x138..+0x1DA`), **Etapa 8** (sincronia de inimigos/props com a VM e barra HUD com indicadores gráficos de vida) e **Etapa 9** (parser real de pacotes `.SND` + `.TON` multi-camada sem fallback de código 68K, validado em `test_bmap_sprite`). Portão verde: `MSVC /MT /W4 /WX` 0 warnings, **13/13 CTest** em 2,43s, `btverify 97/97`, REA PE-imports v6 (`ev_d3eb6bac...`) sem drift (`imphash a5304815df9eb76bcf72436e3526c033`).
+- **Próximo marco (validação final em emulador)**: comparação quadro-a-quadro em emulador Sega Saturn (Ymir/Mednafen) e refinamento fino dos 62 opcodes residuais / síntese FM SCSP.

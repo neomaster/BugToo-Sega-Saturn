@@ -284,5 +284,73 @@ int main(void) {
 
     printf("test_3dd_aiai OK (66 .3DD across 6 worlds: %d, total AIAI scripts: %d)\n",
            total_3dd, total_scripts);
+
+    /* Synthetic regression test for newly implemented -AICODE- opcodes:
+     * 0x4E (gravity), 0x7C (ballistic arc), 0x83/0x84 (16.16 conv), 0x8C (pad), 0x9B/0x98 (seq), 0xA5 (hero pos) */
+    {
+        uint8_t syn[0xA0];
+        memset(syn, 0, sizeof(syn));
+        size_t o = 0x48u;
+        #define EMIT16(v) do { syn[o++] = (uint8_t)(((v) >> 8) & 0xFFu); syn[o++] = (uint8_t)((v) & 0xFFu); } while (0)
+        /* op 0xA5: copy hero pos into var[0..2] */
+        EMIT16(0x00A5u);
+        /* op 0x83 var[0]: fixed16 -> int (123) */
+        EMIT16(0x0083u); EMIT16(0u);
+        /* op 0x84 var[0]: int -> fixed16 (123 << 16) */
+        EMIT16(0x0084u); EMIT16(0u);
+        /* op 0x4E imm32 0x00010000: gravity = 1.0 */
+        EMIT16(0x004Eu); EMIT16(0xFFFFu); EMIT16(0x0001u); EMIT16(0x0000u);
+        /* op 0x7C imm32(tx=10), imm32(ty=20), imm32(tz=0), imm32(dur=2) */
+        EMIT16(0x007Cu);
+        EMIT16(0xFFFFu); EMIT16(0u); EMIT16(10u);
+        EMIT16(0xFFFFu); EMIT16(0u); EMIT16(20u);
+        EMIT16(0xFFFFu); EMIT16(0u); EMIT16(0u);
+        EMIT16(0xFFFFu); EMIT16(0u); EMIT16(2u);
+        /* op 0x9B imm16 3: set seq_id=3 */
+        EMIT16(0x009Bu); EMIT16(0xFFFFu); EMIT16(3u);
+        /* op 0x8C mask=0x0001 -> skip the poisoned 0x9B (6 bytes) */
+        {
+            uint16_t dst_after_poison = (uint16_t)(o + 12u + 6u);
+            EMIT16(0x008Cu); EMIT16(0xFFFFu); EMIT16(0x0001u);
+            EMIT16(0xFFFFu); EMIT16(0u); EMIT16(dst_after_poison);
+            EMIT16(0x009Bu); EMIT16(0xFFFFu); EMIT16(9u); /* skipped if mask 1 held */
+        }
+        /* op 0x98 seq=3 -> jump to halt(0x0033), skipping poisoned 0x009B */
+        {
+            uint16_t dst_halt = (uint16_t)(o + 12u + 6u);
+            EMIT16(0x0098u); EMIT16(0xFFFFu); EMIT16(3u);
+            EMIT16(0xFFFFu); EMIT16(0u); EMIT16(dst_halt);
+            EMIT16(0x009Bu); EMIT16(0xFFFFu); EMIT16(8u); /* skipped if seq_id == 3 */
+            EMIT16(0x0033u); /* halt cleanly */
+        }
+        #undef EMIT16
+
+        bt_aiai_bank sb;
+        memset(&sb, 0, sizeof(sb));
+        sb.script_count = 1;
+        sb.scripts[0].actor_id = 777u;
+        sb.scripts[0].has_aicode = 1;
+        sb.scripts[0].bytecode = syn;
+        sb.scripts[0].bytecode_size = (uint32_t)o;
+        sb.scripts[0].event_offsets[0] = 0x48u;
+
+        bt_ai_world *vw = (bt_ai_world *)calloc(1u, sizeof(bt_ai_world));
+        if (!vw) return 1;
+        bt_ai_world_init(vw, &sb);
+        bt_ai_world_spawn(vw, 1u, 0u, 123.0f, 4.0f, 5.0f, BT_ENT_HERO, 0);
+        int ai = bt_ai_world_spawn(vw, 777u, 0u, 0.0f, 0.0f, 0.0f, BT_ENT_ENEMY, 0);
+        vw->btn_held = 0x0001u;
+        bt_ai_world_step(vw);
+        const bt_ai_actor *A = &vw->actors[ai];
+        int ok = (A->vars[0] == (123 << 16) && A->vars[1] == (4 << 16) &&
+                  A->seq_id == 3u && (A->flags & 0x10u) != 0u &&
+                  A->vx == (5 << 16) && A->vy == (9 << 16));
+        free(vw);
+        if (!ok) {
+            fprintf(stderr, "synthetic -AICODE- opcode test failed\n");
+            return 1;
+        }
+    }
+
     return (total_3dd == 66) ? 0 : 1;
 }

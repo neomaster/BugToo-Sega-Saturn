@@ -23,7 +23,7 @@
 #define BT_AIAI_MAX_SCRIPTS 96
 #define BT_AI_MAX_ACTORS    160
 #define BT_AI_VAR_COUNT     32
-#define BT_AI_EXT_COUNT     64
+#define BT_AI_EXT_COUNT     128
 #define BT_AI_STACK_MAX     6
 
 typedef enum {
@@ -110,6 +110,10 @@ typedef struct {
     uint32_t rng_state;
     uint32_t frame_tick;
     uint32_t opcodes_executed;
+    uint32_t btn_held;
+    uint32_t btn_pressed;
+    int32_t scratch_vec[6]; /* 0x64..0x66 / 0x71..0x73 / 0x78 mirror (0x0605de40) */
+    int32_t scratch_cam[3]; /* 0x75..0x77 mirror (0x0605de98..0x0605dea0) */
     int requested_sfx[8];
     int requested_sfx_count;
     int requested_level_id;
