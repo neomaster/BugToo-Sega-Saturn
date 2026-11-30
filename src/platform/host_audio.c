@@ -2,6 +2,202 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ---- Pure 8-voice SCSP-style PCM8 mixer (44.1 kHz stereo, no device) ---- */
+
+enum {
+    SFX_VOICES = 8,
+    SFX_MAX_SAMPLES = 65536,
+    SFX_OUT_RATE = 44100,
+    SFX_ENV_LEN = 32,
+    SFX_PCM_SCALE = 180
+};
+
+typedef struct {
+    int16_t *pcm;           /* owned, scaled PCM16 mono */
+    size_t length;          /* input samples */
+    uint32_t phase;         /* 16.16 playback phase */
+    uint32_t phase_inc;     /* rate/44100 in 16.16 */
+    uint32_t frames_out;    /* output frames already mixed */
+    uint32_t frames_total;  /* estimated total output frames */
+    uint32_t age;           /* monotonic start stamp for voice-steal */
+    int active;
+} sfx_voice;
+
+struct bt_sfx_mixer {
+    sfx_voice voices[SFX_VOICES];
+    uint32_t age_seq;
+};
+
+static int32_t sfx_clamp_i16(int32_t v) {
+    if (v > 32767) return 32767;
+    if (v < -32767) return -32767;
+    return v;
+}
+
+static void sfx_voice_clear(sfx_voice *v) {
+    free(v->pcm);
+    memset(v, 0, sizeof(*v));
+}
+
+bt_sfx_mixer *bt_sfx_mixer_create(void) {
+    bt_sfx_mixer *m = (bt_sfx_mixer *)calloc(1u, sizeof(*m));
+    if (!m) return NULL;
+    m->age_seq = 1u;
+    return m;
+}
+
+void bt_sfx_mixer_destroy(bt_sfx_mixer *m) {
+    if (!m) return;
+    for (int i = 0; i < SFX_VOICES; ++i) {
+        sfx_voice_clear(&m->voices[i]);
+    }
+    free(m);
+}
+
+int bt_sfx_mixer_active_count(const bt_sfx_mixer *m) {
+    if (!m) return 0;
+    int n = 0;
+    for (int i = 0; i < SFX_VOICES; ++i) {
+        if (m->voices[i].active) n++;
+    }
+    return n;
+}
+
+int bt_sfx_mixer_play_pcm8(bt_sfx_mixer *m, const int8_t *pcm, size_t length, unsigned rate) {
+    if (!m || !pcm || length == 0u) return -1;
+    if (length > (size_t)SFX_MAX_SAMPLES) length = (size_t)SFX_MAX_SAMPLES;
+
+    unsigned src_rate = rate ? rate : 11025u;
+    if (src_rate < 8000u) src_rate = 8000u;
+    if (src_rate > 44100u) src_rate = 44100u;
+
+    int16_t *copy = (int16_t *)malloc(length * sizeof(int16_t));
+    if (!copy) return -1;
+    for (size_t i = 0; i < length; ++i) {
+        copy[i] = (int16_t)((int)pcm[i] * SFX_PCM_SCALE);
+    }
+
+    const uint32_t phase_inc = ((uint32_t)src_rate << 16) / (uint32_t)SFX_OUT_RATE;
+    uint32_t frames_total = 1u;
+    if (phase_inc > 0u) {
+        frames_total = (uint32_t)(((uint64_t)length << 16) / (uint64_t)phase_inc);
+        if (frames_total == 0u) frames_total = 1u;
+    }
+
+    int slot = -1;
+    for (int i = 0; i < SFX_VOICES; ++i) {
+        if (!m->voices[i].active) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        /* Voice-steal oldest active slot. */
+        uint32_t oldest = 0xFFFFFFFFu;
+        for (int i = 0; i < SFX_VOICES; ++i) {
+            if (m->voices[i].age < oldest) {
+                oldest = m->voices[i].age;
+                slot = i;
+            }
+        }
+    }
+
+    sfx_voice *v = &m->voices[slot];
+    sfx_voice_clear(v);
+    v->pcm = copy;
+    v->length = length;
+    v->phase = 0u;
+    v->phase_inc = phase_inc ? phase_inc : 1u;
+    v->frames_out = 0u;
+    v->frames_total = frames_total;
+    v->age = m->age_seq++;
+    if (m->age_seq == 0u) m->age_seq = 1u;
+    v->active = 1;
+    return 0;
+}
+
+void bt_sfx_mixer_render(bt_sfx_mixer *m, int16_t *dst_stereo, unsigned nframes,
+                         unsigned vol_0_15, int muted, int stereo_on) {
+    if (!dst_stereo || nframes == 0u) return;
+    if (!m) {
+        memset(dst_stereo, 0, (size_t)nframes * 2u * sizeof(int16_t));
+        return;
+    }
+
+    unsigned vol = vol_0_15;
+    if (vol > 15u) vol = 15u;
+    const int do_mix = (!muted && vol > 0u);
+
+    for (unsigned f = 0; f < nframes; ++f) {
+        int32_t sum = 0;
+        if (do_mix) {
+            for (int vi = 0; vi < SFX_VOICES; ++vi) {
+                sfx_voice *v = &m->voices[vi];
+                if (!v->active || !v->pcm || v->length == 0u) continue;
+
+                const uint32_t idx = v->phase >> 16;
+                if (idx >= v->length) {
+                    sfx_voice_clear(v);
+                    continue;
+                }
+
+                int32_t s;
+                if (idx + 1u >= v->length) {
+                    s = (int32_t)v->pcm[idx];
+                } else {
+                    /* Linear resample: interpolate between adjacent PCM16 samples. */
+                    const int32_t s0 = (int32_t)v->pcm[idx];
+                    const int32_t s1 = (int32_t)v->pcm[idx + 1u];
+                    const int32_t frac = (int32_t)(v->phase & 0xFFFFu);
+                    s = s0 + (int32_t)(((int64_t)(s1 - s0) * frac) >> 16);
+                }
+
+                /* Linear attack / release envelope (32 output frames). */
+                int32_t env = 256;
+                if (v->frames_out < (uint32_t)SFX_ENV_LEN) {
+                    env = (int32_t)((v->frames_out * 256u) / (uint32_t)SFX_ENV_LEN);
+                }
+                if (v->frames_total > 0u) {
+                    const uint32_t remain =
+                        (v->frames_out < v->frames_total) ? (v->frames_total - v->frames_out) : 0u;
+                    if (remain < (uint32_t)SFX_ENV_LEN) {
+                        const int32_t rel = (int32_t)((remain * 256u) / (uint32_t)SFX_ENV_LEN);
+                        if (rel < env) env = rel;
+                    }
+                }
+
+                s = (int32_t)(((int64_t)s * env * (int64_t)vol) / (256 * 15));
+                sum += s;
+
+                v->phase += v->phase_inc;
+                v->frames_out++;
+                if ((v->phase >> 16) >= v->length ||
+                    (v->frames_total > 0u && v->frames_out >= v->frames_total)) {
+                    sfx_voice_clear(v);
+                }
+            }
+        } else {
+            /* Keep phase advancing while muted / vol==0 so clips still expire. */
+            for (int vi = 0; vi < SFX_VOICES; ++vi) {
+                sfx_voice *v = &m->voices[vi];
+                if (!v->active) continue;
+                v->phase += v->phase_inc;
+                v->frames_out++;
+                if ((v->phase >> 16) >= v->length ||
+                    (v->frames_total > 0u && v->frames_out >= v->frames_total)) {
+                    sfx_voice_clear(v);
+                }
+            }
+        }
+
+        const int16_t out = (int16_t)sfx_clamp_i16(sum);
+        /* Mono PCM8 → dual-mono. stereo_on kept for API parity with host path. */
+        dst_stereo[f * 2u] = out;
+        dst_stereo[f * 2u + 1u] = out;
+        (void)stereo_on;
+    }
+}
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -187,16 +383,11 @@ void bt_audio_set_stereo(int on) {
     InterlockedExchange(&g_stereo, on ? 1 : 0);
 }
 
-/* ---- Persistent 8-voice SCSP-style PCM8 SFX mixer (44.1 kHz stereo) ---- */
+/* ---- Persistent WinMM backend reusing bt_sfx_mixer ---- */
 
 enum {
-    SFX_VOICES = 8,
-    SFX_MAX_SAMPLES = 65536,
-    SFX_OUT_RATE = 44100,
-    SFX_ENV_LEN = 32,
     SFX_NBUFS = 4,
-    SFX_BUF_FRAMES = 1024,
-    SFX_PCM_SCALE = 180
+    SFX_BUF_FRAMES = 1024
 };
 
 enum {
@@ -206,36 +397,13 @@ enum {
     SFX_STATE_DEAD = 3
 };
 
-typedef struct {
-    int16_t *pcm;           /* owned, scaled PCM16 mono */
-    size_t length;          /* input samples */
-    uint32_t phase;         /* 16.16 playback phase */
-    uint32_t phase_inc;     /* rate/44100 in 16.16 */
-    uint32_t frames_out;    /* output frames already mixed */
-    uint32_t frames_total;  /* estimated total output frames */
-    uint32_t age;           /* monotonic start stamp for voice-steal */
-    int active;
-} sfx_voice;
-
 static CRITICAL_SECTION g_sfx_cs;
 static HWAVEOUT g_sfx_hwo = NULL;
 static HANDLE g_sfx_thread = NULL;
 static volatile LONG g_sfx_stop = 0;
 static volatile LONG g_sfx_state = SFX_STATE_UNINIT;
 static volatile LONG g_sfx_play_users = 0;
-static sfx_voice g_sfx_voices[SFX_VOICES];
-static uint32_t g_sfx_age_seq = 1u;
-
-static int32_t sfx_clamp_i16(int32_t v) {
-    if (v > 32767) return 32767;
-    if (v < -32767) return -32767;
-    return v;
-}
-
-static void sfx_voice_clear_unlocked(sfx_voice *v) {
-    free(v->pcm);
-    memset(v, 0, sizeof(*v));
-}
+static bt_sfx_mixer *g_sfx = NULL;
 
 static void sfx_mix_frames(int16_t *dst, unsigned nframes) {
     LONG vol = g_vol_level;
@@ -245,74 +413,7 @@ static void sfx_mix_frames(int16_t *dst, unsigned nframes) {
     const int stereo_on = (g_stereo != 0);
 
     EnterCriticalSection(&g_sfx_cs);
-    for (unsigned f = 0; f < nframes; ++f) {
-        int32_t sum = 0;
-        if (!muted && vol > 0) {
-            for (int vi = 0; vi < SFX_VOICES; ++vi) {
-                sfx_voice *v = &g_sfx_voices[vi];
-                if (!v->active || !v->pcm || v->length == 0u) continue;
-
-                const uint32_t idx = v->phase >> 16;
-                if (idx >= v->length) {
-                    sfx_voice_clear_unlocked(v);
-                    continue;
-                }
-
-                int32_t s;
-                if (idx + 1u >= v->length) {
-                    s = (int32_t)v->pcm[idx];
-                } else {
-                    /* Linear resample: interpolate between adjacent PCM16 samples. */
-                    const int32_t s0 = (int32_t)v->pcm[idx];
-                    const int32_t s1 = (int32_t)v->pcm[idx + 1u];
-                    const int32_t frac = (int32_t)(v->phase & 0xFFFFu);
-                    s = s0 + (int32_t)(((int64_t)(s1 - s0) * frac) >> 16);
-                }
-
-                /* Linear attack / release envelope (32 output frames). */
-                int32_t env = 256;
-                if (v->frames_out < (uint32_t)SFX_ENV_LEN) {
-                    env = (int32_t)((v->frames_out * 256u) / (uint32_t)SFX_ENV_LEN);
-                }
-                if (v->frames_total > 0u) {
-                    const uint32_t remain =
-                        (v->frames_out < v->frames_total) ? (v->frames_total - v->frames_out) : 0u;
-                    if (remain < (uint32_t)SFX_ENV_LEN) {
-                        const int32_t rel = (int32_t)((remain * 256u) / (uint32_t)SFX_ENV_LEN);
-                        if (rel < env) env = rel;
-                    }
-                }
-
-                s = (int32_t)(((int64_t)s * env * (int64_t)vol) / (256 * 15));
-                sum += s;
-
-                v->phase += v->phase_inc;
-                v->frames_out++;
-                if ((v->phase >> 16) >= v->length ||
-                    (v->frames_total > 0u && v->frames_out >= v->frames_total)) {
-                    sfx_voice_clear_unlocked(v);
-                }
-            }
-        } else {
-            /* Keep phase advancing while muted so clips still expire. */
-            for (int vi = 0; vi < SFX_VOICES; ++vi) {
-                sfx_voice *v = &g_sfx_voices[vi];
-                if (!v->active) continue;
-                v->phase += v->phase_inc;
-                v->frames_out++;
-                if ((v->phase >> 16) >= v->length ||
-                    (v->frames_total > 0u && v->frames_out >= v->frames_total)) {
-                    sfx_voice_clear_unlocked(v);
-                }
-            }
-        }
-
-        const int16_t out = (int16_t)sfx_clamp_i16(sum);
-        /* Mono PCM8 → dual-mono. g_stereo sampled for CD-DA coherence; mono stays centered. */
-        dst[f * 2u] = out;
-        dst[f * 2u + 1u] = out;
-        (void)stereo_on;
-    }
+    bt_sfx_mixer_render(g_sfx, dst, nframes, (unsigned)vol, muted, stereo_on);
     LeaveCriticalSection(&g_sfx_cs);
 }
 
@@ -371,7 +472,11 @@ static int sfx_lazy_init(void) {
     }
 
     /* We own initialization. */
-    memset(g_sfx_voices, 0, sizeof(g_sfx_voices));
+    g_sfx = bt_sfx_mixer_create();
+    if (!g_sfx) {
+        InterlockedExchange(&g_sfx_state, SFX_STATE_UNINIT);
+        return 0;
+    }
     InterlockedExchange(&g_sfx_stop, 0);
     InitializeCriticalSection(&g_sfx_cs);
 
@@ -386,6 +491,8 @@ static int sfx_lazy_init(void) {
 
     if (waveOutOpen(&g_sfx_hwo, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
         DeleteCriticalSection(&g_sfx_cs);
+        bt_sfx_mixer_destroy(g_sfx);
+        g_sfx = NULL;
         g_sfx_hwo = NULL;
         InterlockedExchange(&g_sfx_state, SFX_STATE_UNINIT);
         return 0;
@@ -396,6 +503,8 @@ static int sfx_lazy_init(void) {
         waveOutClose(g_sfx_hwo);
         g_sfx_hwo = NULL;
         DeleteCriticalSection(&g_sfx_cs);
+        bt_sfx_mixer_destroy(g_sfx);
+        g_sfx = NULL;
         InterlockedExchange(&g_sfx_state, SFX_STATE_UNINIT);
         return 0;
     }
@@ -406,70 +515,21 @@ static int sfx_lazy_init(void) {
 
 int bt_audio_play_pcm8(const int8_t *pcm, size_t length, unsigned rate) {
     if (!pcm || length == 0u || g_muted) return 0;
-    if (length > (size_t)SFX_MAX_SAMPLES) length = (size_t)SFX_MAX_SAMPLES;
 
     if (!sfx_lazy_init()) return -1;
-
-    unsigned src_rate = rate ? rate : 11025u;
-    if (src_rate < 8000u) src_rate = 8000u;
-    if (src_rate > 44100u) src_rate = 44100u;
-
-    int16_t *copy = (int16_t *)malloc(length * sizeof(int16_t));
-    if (!copy) return -1;
-    for (size_t i = 0; i < length; ++i) {
-        copy[i] = (int16_t)((int)pcm[i] * SFX_PCM_SCALE);
-    }
-
-    const uint32_t phase_inc = ((uint32_t)src_rate << 16) / (uint32_t)SFX_OUT_RATE;
-    uint32_t frames_total = 1u;
-    if (phase_inc > 0u) {
-        frames_total = (uint32_t)(((uint64_t)length << 16) / (uint64_t)phase_inc);
-        if (frames_total == 0u) frames_total = 1u;
-    }
 
     /* Hold a user ref so shutdown cannot DeleteCriticalSection under us. */
     InterlockedIncrement(&g_sfx_play_users);
     if (InterlockedCompareExchange(&g_sfx_state, SFX_STATE_READY, SFX_STATE_READY) != SFX_STATE_READY) {
         InterlockedDecrement(&g_sfx_play_users);
-        free(copy);
         return -1;
     }
 
     EnterCriticalSection(&g_sfx_cs);
-
-    int slot = -1;
-    for (int i = 0; i < SFX_VOICES; ++i) {
-        if (!g_sfx_voices[i].active) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot < 0) {
-        /* Voice-steal oldest active slot. */
-        uint32_t oldest = 0xFFFFFFFFu;
-        for (int i = 0; i < SFX_VOICES; ++i) {
-            if (g_sfx_voices[i].age < oldest) {
-                oldest = g_sfx_voices[i].age;
-                slot = i;
-            }
-        }
-    }
-
-    sfx_voice *v = &g_sfx_voices[slot];
-    sfx_voice_clear_unlocked(v);
-    v->pcm = copy;
-    v->length = length;
-    v->phase = 0u;
-    v->phase_inc = phase_inc ? phase_inc : 1u;
-    v->frames_out = 0u;
-    v->frames_total = frames_total;
-    v->age = g_sfx_age_seq++;
-    if (g_sfx_age_seq == 0u) g_sfx_age_seq = 1u;
-    v->active = 1;
-
+    const int rc = bt_sfx_mixer_play_pcm8(g_sfx, pcm, length, rate);
     LeaveCriticalSection(&g_sfx_cs);
     InterlockedDecrement(&g_sfx_play_users);
-    return 0;
+    return rc;
 }
 
 void bt_audio_shutdown_sfx(void) {
@@ -505,9 +565,8 @@ void bt_audio_shutdown_sfx(void) {
     }
 
     EnterCriticalSection(&g_sfx_cs);
-    for (int i = 0; i < SFX_VOICES; ++i) {
-        sfx_voice_clear_unlocked(&g_sfx_voices[i]);
-    }
+    bt_sfx_mixer_destroy(g_sfx);
+    g_sfx = NULL;
     LeaveCriticalSection(&g_sfx_cs);
     DeleteCriticalSection(&g_sfx_cs);
 

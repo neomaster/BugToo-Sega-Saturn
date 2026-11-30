@@ -169,6 +169,7 @@ typedef struct {
     int attack_timer;
     uint32_t anim_tick;
     int paused;
+    int pause_cursor;
     float goal_x, goal_y, goal_z;
     bt_coin coins[BT_MAX_COINS];
     int coin_count;

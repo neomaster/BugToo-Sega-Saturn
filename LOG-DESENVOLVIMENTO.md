@@ -172,3 +172,20 @@
   - **13/13 CTest aprovados** em `2,68 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute --save-dir build-static\check_save --capture-dir build-static\captures` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=1 sprites=35 sfx=454 duckplay=1 apc=1 actr=1 score=1000`).
   - Todas as **6 capturas PNG** (`world1_desert.png` .. `world6_psych.png`) reinspecionadas visualmente sem nenhum recorte chroma-key opaco.
   - Auditoria REA PE v8 (`docs/rea-bugtoo-pe-imports-v8.json`, `ev_887b4696321a9898cef4daecb6972c564c6a411a49ebda6044f78371b051fd98`): `4` DLLs, `122` imports (`+1` referente à `CRITICAL_SECTION` do mixer SFX), `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`.
+
+---
+
+## §13 — Sprint 3: Núcleo Testável `bt_sfx_mixer` (Grok CLI — Marco G), Menu de Pausa, 3 Heróis e Câmera Anti-Oclusão (Marco H)
+
+- **Marco G — Núcleo Puro `bt_sfx_mixer` + `tests/test_audio_mixer.c` (delegado ao Grok CLI, `task-1251`)**:
+  - `src/platform/host_audio.h` & `src/platform/host_audio.c`: extraído o DSP de 8 vozes para a API pública independente de SO (`bt_sfx_mixer_create`, `bt_sfx_mixer_destroy`, `bt_sfx_mixer_play_pcm8`, `bt_sfx_mixer_render`, `bt_sfx_mixer_active_count`), reutilizada diretamente pelo backend WinMM sob `CRITICAL_SECTION`.
+  - `tests/test_audio_mixer.c` + integração em `CMakeLists.txt`: suíte unitária sem dispositivo de áudio validando resampling linear `16.16` (`11025`/`22050` Hz → `44100` Hz, ajustado `drain_frames` para granularidade de 1 frame), envelope ataque/release de 32 frames, polifonia 8 vozes + saturação `[-32767, 32767]`, *voice-stealing*, `muted`/`vol == 0` e clipes longos (`32768` amostras).
+- **Marco H — UX de Pausa, 3 Heróis & Câmera Anti-Oclusão (`src/core/game_state.h/.c`, `tests/test_game_state.c`)**:
+  - Menu de Pausa interativo em jogo (`RESUME`, `OPTIONS`, `RESTART STAGE`, `RETURN TO TITLE`) com preservação do fluxo `OPTIONS → RETURN TO PAUSE`.
+  - Perfis distintos para os 3 heróis em `step_playing`: `BUG` (base `6.5`/`12.0`), `MAGGOT DOG` (`7.4` velocidade + `+14.0` alcance melee) e `SUPERFLY` (`6.8` velocidade + glide aéreo `vy >= -1.8` segurando `BT_PAD_B`).
+  - Câmera 3D anti-oclusão em `bt_game_render`: quando geometria `.BUM` bloqueia o Z-buffer na frente do tronco do herói (como a ponte inicial de `PSYCH 1`), reposiciona a câmera mais próxima e elevada (`dist = 135`, `cam_y = py + 148`, `pitch = -0.36`).
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `333.824` B, SHA-256 `D91D341B9E9CC06366257BB90D8394FAE5D262D252576E898FE2E4A40DEB90D3`).
+  - **14/14 CTest aprovados** em `2,98 s` (incluindo `test_audio_mixer`); `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute --capture-dir` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
+  - Inspeção visual da captura regenerada `world6_psych.png` confirmando Bug e inimigos visíveis à frente da ponte.
+  - Auditoria REA PE v9 (`docs/rea-bugtoo-pe-imports-v9.json`, `ev_197fe60bbe7229db626e466cf642298aec74c34e79a3d3cf21afd4cc4678d1bb`): **zero drift vs v8** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).

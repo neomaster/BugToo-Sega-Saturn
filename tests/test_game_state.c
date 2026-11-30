@@ -80,6 +80,92 @@ int main(void) {
             fprintf(stderr, "6-world VM did not execute on level id=%d\n", k_world_first_ids[wi]);
             return 1;
         }
+        if (wi == 5) {
+            /* PSYCH 1 anti-occlusion camera check: hero torso must not be hidden behind wall */
+            bt_game_render(g);
+            bt_bmap_camera pcam;
+            pcam.yaw = g->cam_yaw;
+            pcam.pitch = -0.22f;
+            pcam.fov = 220.0f;
+            pcam.wireframe = 0;
+            pcam.cam_x = g->px - sinf(g->cam_yaw) * 230.0f;
+            pcam.cam_y = g->py + 105.0f;
+            pcam.cam_z = g->pz - cosf(g->cam_yaw) * 230.0f;
+            float hsx = 0.0f, hsy = 0.0f, hd = 0.0f;
+            if (bt_bmap_project(&pcam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hd)) {
+                int hx = (int)hsx, hy = (int)hsy;
+                if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
+                    g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] > hd + 2.0f) {
+                    /* Default camera was occluded; verify fallback camera made hero closer */
+                    pcam.pitch = -0.36f;
+                    pcam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
+                    pcam.cam_y = g->py + 148.0f;
+                    pcam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
+                    if (!bt_bmap_project(&pcam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hd)) {
+                        fprintf(stderr, "PSYCH 1 fallback camera lost hero projection\n");
+                        return 1;
+                    }
+                    hx = (int)hsx; hy = (int)hsy;
+                    if (hx < 0 || hx >= (int)BT_FB_W || hy < 0 || hy >= (int)BT_FB_H ||
+                        g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] > hd + 2.0f) {
+                        fprintf(stderr, "PSYCH 1 hero still behind foreground depth after anti-occlusion\n");
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Interactive Pause Menu + Distinct 3-Hero Mechanics check on DESERT 1 */
+    g->autoplay = 0;
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    for (int f = 0; f < 16; ++f) {
+        bt_game_step(g, (f == 1) ? BT_PAD_A : 0u);
+    }
+    if (g->mode != BT_MODE_PLAYING) {
+        fprintf(stderr, "Pause test failed to enter BT_MODE_PLAYING\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_START);
+    if (!g->paused || g->pause_cursor != 0) {
+        fprintf(stderr, "Pause test failed to pause cleanly\n");
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, BT_PAD_DOWN);
+    bt_game_step(g, BT_PAD_A);
+    if (g->mode != BT_MODE_OPTIONS) {
+        fprintf(stderr, "Pause -> OPTIONS transition failed (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_C);
+    if (g->mode != BT_MODE_PLAYING || !g->paused) {
+        fprintf(stderr, "OPTIONS -> Resume Pause return failed\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_START);
+    if (g->paused) {
+        fprintf(stderr, "START failed to unpause\n");
+        return 1;
+    }
+
+    /* 3-Hero speed & SuperFly hover-glide check */
+    g->save.hero = 0u; /* BUG */
+    bt_game_step(g, BT_PAD_RIGHT);
+    float bug_vx = g->vx;
+    g->save.hero = 1u; /* MAGGOT DOG */
+    bt_game_step(g, BT_PAD_RIGHT);
+    if (g->vx <= bug_vx + 0.5f) {
+        fprintf(stderr, "Maggot Dog rush speed mismatch (bug=%.2f md=%.2f)\n", bug_vx, g->vx);
+        return 1;
+    }
+    g->save.hero = 2u; /* SUPERFLY */
+    g->on_ground = 0;
+    g->vy = -5.0f;
+    bt_game_step(g, BT_PAD_B);
+    if (g->vy < -1.85f) {
+        fprintf(stderr, "SuperFly hover-glide did not clamp vy (vy=%.2f)\n", g->vy);
+        return 1;
     }
 
     /* Verify BUG_TOO_SAV save/load roundtrip persistence */

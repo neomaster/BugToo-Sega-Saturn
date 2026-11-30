@@ -537,14 +537,48 @@ static uint32_t current_hero_frame(const bt_game *g) {
 static void step_playing(bt_game *g) {
     if (g->pad.pressed & BT_PAD_START) {
         g->paused = !g->paused;
+        if (g->paused) g->pause_cursor = 0;
         return;
     }
-    if (g->paused) return;
+    if (g->paused) {
+        if (g->pad.pressed & BT_PAD_UP)   g->pause_cursor = (g->pause_cursor + 3) % 4;
+        if (g->pad.pressed & BT_PAD_DOWN) g->pause_cursor = (g->pause_cursor + 1) % 4;
+        if (g->pad.pressed & BT_PAD_C) {
+            g->paused = 0;
+        } else if (g->pad.pressed & (BT_PAD_A | BT_PAD_B)) {
+            if (g->pause_cursor == 0) {
+                g->paused = 0;
+            } else if (g->pause_cursor == 1) {
+                g->return_mode = BT_MODE_PLAYING;
+                g->mode = BT_MODE_OPTIONS;
+            } else if (g->pause_cursor == 2) {
+                g->paused = 0;
+                bt_game_load_level(g, g->current_level_id);
+            } else if (g->pause_cursor == 3) {
+                g->paused = 0;
+                bt_game_load_level(g, 18);
+            }
+        }
+        return;
+    }
 
     if (g->pad.held & BT_PAD_L) g->cam_yaw -= 0.04f;
     if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.04f;
 
+    /* Distinct 3-hero gameplay profiles matching BUG / MAGGOT DOG / SUPERFLY */
+    unsigned hero_id = g->save.hero % 3u;
     float move_speed = 6.5f;
+    float jump_vy = 12.0f;
+    float attack_reach_bonus = 0.0f;
+    if (hero_id == 1u) {        /* Maggot Dog: faster ground rush & wider melee bite */
+        move_speed = 7.4f;
+        jump_vy = 11.2f;
+        if (g->attack_timer > 0) attack_reach_bonus = 14.0f;
+    } else if (hero_id == 2u) { /* SuperFly: slightly quicker walk + wing hover-glide */
+        move_speed = 6.8f;
+        jump_vy = 12.0f;
+    }
+
     float ix = 0.0f, iz = 0.0f;
     if (g->pad.held & BT_PAD_RIGHT) ix += 1.0f;
     if (g->pad.held & BT_PAD_LEFT)  ix -= 1.0f;
@@ -560,7 +594,7 @@ static void step_playing(bt_game *g) {
             iz = dz / d;
         }
         if ((g->total_frames % 40u) == 10u && g->on_ground) {
-            g->vy = 11.5f;
+            g->vy = jump_vy - 0.5f;
             g->on_ground = 0;
         }
         if ((g->total_frames % 25u) == 5u) {
@@ -578,7 +612,7 @@ static void step_playing(bt_game *g) {
         g->vy = 4.5f;
         g->on_ground = 0;
     } else if ((g->pad.pressed & BT_PAD_B) && g->on_ground) {
-        g->vy = 12.0f;
+        g->vy = jump_vy;
         g->on_ground = 0;
         play_sfx(g, 0);
     }
@@ -593,6 +627,10 @@ static void step_playing(bt_game *g) {
     g->px += g->vx;
     g->pz += g->vz;
     if (!g->fly_cheat) g->vy -= 0.65f;
+    if (hero_id == 2u && !g->on_ground && !g->fly_cheat &&
+        (g->pad.held & BT_PAD_B) && g->vy < -1.8f) {
+        g->vy = -1.8f;
+    }
     g->py += g->vy;
 
     if (g->bmap.valid) {
@@ -750,7 +788,9 @@ static void step_playing(bt_game *g) {
         float dx = fabsf(g->px - E->x);
         float dz = fabsf(g->pz - E->z);
         float dy = fabsf(g->py - E->y);
-        if (dx < h_rad_x + ex_rad && dz < h_rad_z + ez_rad && dy < (h_tall + ey_tall) * 0.5f) {
+        if (dx < h_rad_x + ex_rad + attack_reach_bonus &&
+            dz < h_rad_z + ez_rad + attack_reach_bonus &&
+            dy < (h_tall + ey_tall) * 0.5f) {
             if (g->vy < -0.5f || g->attack_timer > 0 || g->autoplay) {
                 E->hp--;
                 g->vy = 8.5f;
@@ -992,6 +1032,15 @@ static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
     }
 }
 
+static void render_stage_background(bt_game *g) {
+    if (g->back.layer_count > 0) {
+        int sx = (g->mode == BT_MODE_PLAYING) ? (int)(g->px * 0.25f) : (int)(g->total_frames / 3u);
+        bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, 0);
+    } else {
+        fill_gradient(g->fb, 20, 32, 72, 10, 16, 36);
+    }
+}
+
 void bt_game_render(bt_game *g) {
     if (!g) return;
     static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
@@ -1028,12 +1077,7 @@ void bt_game_render(bt_game *g) {
         return;
     }
 
-    if (g->back.layer_count > 0) {
-        int sx = (g->mode == BT_MODE_PLAYING) ? (int)(g->px * 0.25f) : (int)(g->total_frames / 3u);
-        bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, 0);
-    } else {
-        fill_gradient(g->fb, 20, 32, 72, 10, 16, 36);
-    }
+    render_stage_background(g);
 
     if (g->mode == BT_MODE_LEGALS) {
         if (g->actr_count > 0) {
@@ -1176,6 +1220,22 @@ void bt_game_render(bt_game *g) {
     for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
     if (g->bmap.valid) {
         bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+        float hsx = 0.0f, hsy = 0.0f, hdepth = 0.0f;
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth)) {
+            int hx = (int)hsx;
+            int hy = (int)hsy;
+            if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
+                g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
+                /* Pull camera closer & higher when foreground geometry occludes the hero */
+                cam.pitch = -0.36f;
+                cam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
+                cam.cam_y = g->py + 148.0f;
+                cam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
+                render_stage_background(g);
+                for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
+                bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+            }
+        }
     }
 
     /* Render real .3DD platforms/objects sharing the Z-buffer */
@@ -1303,9 +1363,22 @@ void bt_game_render(bt_game *g) {
                  lev ? lev->display_name : "", g->save.lives,
                  g->coins_collected, g->coin_count, g->save.score);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 5, hud, 255, 245, 160);
-        if (g->paused) {
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 96, 100, 128, 34, 0, 0, 0, 215);
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 134, 112, "PAUSED", 255, 230, 80);
+    }
+    if (g->paused) {
+        static const char *const k_pause_items[4] = {
+            "RESUME", "OPTIONS", "RESTART STAGE", "RETURN TO TITLE"
+        };
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 68, 66, 184, 108, 8, 12, 26, 225);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 134, 76, "PAUSED", 255, 230, 80);
+        for (int pi = 0; pi < 4; ++pi) {
+            int y = 98 + pi * 17;
+            int sel = (pi == g->pause_cursor);
+            if (sel) {
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 78, y - 3, 164, 14, 38, 118, 215, 195);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 82, y, ">", 255, 255, 80);
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 94, y, k_pause_items[pi],
+                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
         }
     }
 }
