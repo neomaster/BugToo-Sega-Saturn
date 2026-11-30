@@ -22,10 +22,10 @@
 Built directly from static REA CLI + Ghidra 12.1.4 SH-2 (`SuperH:BE:32:SH-2`) analysis of `/0.BIN` (`base 0x06004000`), this native Windows x64 port reads your retail Sega Saturn disc image directly at runtime and natively decodes:
 
 - **70/70 `.BFF` containers** (`0xD0` chunk headers, 15 chunk tags, `EBFFEBFF` sentinel) and the exact `FUN_060085d0` LZ/RLE compressor.
-- **`BMAP` `.BUM` 3D world meshes** (14-byte vertices, 20-byte normal-lit quads, 64×64 textures, 256-color RGB555 CRAM palette) rendered via a native C 3D software rasterizer with floor height collision.
-- **`BACK` VDP2 multi-layer tilemaps** (`.CHA`/`.MAP`/`.SPL` up to `ENDB` sentinel).
+- **`BMAP` `.BUM` 3D world meshes & `.3DD` actors** (14-byte vertices, 20-byte normal-lit quads, `+0x2C` 2D spatial grid culling, full 2048-color RGB555 CRAM palette, all 66/66 `.3DD` models across 6 worlds) rendered via a native C 3D Z-buffer software rasterizer.
+- **`BACK` VDP2 multi-layer tilemaps** (`.CHA`/`.MAP`/`.SPL` with Saturn `2×2` `8×8` character-cell decoding up to `ENDB` sentinel).
 - **`PRGB` 320×240 RGB555 images** (stage loading screens, all 14 `SLIDESHW.BFF` slides, all 48 `CREDITS.BFF` slides).
-- **`BUGG`, `MAGG`, `SUPR`, and `ACTR` `.GRA` sprite packs** (all 3 playable heroes: **Bug**, **Maggot Dog**, **SuperFly**).
+- **`BUGG`, `MAGG`, `SUPR`, and `ACTR` `.GRA`/`.SEQ`/`.COL` sprites & `AIAI` `-AICODE-` VM** (all 3 playable heroes plus native `-AICODE-` bytecode execution aligned with `0.BIN @ 0x0601A334` / `0x060467B4`).
 - **All 10 Duck TrueMotion 1 (`DUCK`) + IMA ADPCM DK3 (`0x0062`) `.AVI` FMVs** in pure C (zero external FFmpeg/DLL dependency).
 - **11 CD-DA audio tracks (`Track 02..12`)** + **`SNDD` SCSP PCM8 SFX** via Win32 `waveOut`.
 - **Complete 73-entry level catalog (`0..72` from `0.BIN @ 0x06046340`)**, **6-world campaign**, faithful **`CHEAT SCREEN` (`0.BIN @ 0x060146C8`)**, and **`BUG_TOO_SAV`** progress persistence.
@@ -76,7 +76,7 @@ Settings precedence: defaults `<` `%LOCALAPPDATA%\BugTooPort\bugtoo.ini` `<` env
 
 ## Docs
 
-- `LOG-DESENVOLVIMENTO.md` — evidence-driven development log (§1–§5)
+- `LOG-DESENVOLVIMENTO.md` — evidence-driven development log (§1–§9)
 - `docs/rea-bugtoo-session.md` — REA CLI Evidence ledger & Ghidra SH-2 findings
 - `docs/bugtoo-architecture.md` — Mr. Bones vs Bug Too! architecture comparison & binary specs
 - `docs/coverage.md` — subsystem validation matrix & known SH-2 gaps

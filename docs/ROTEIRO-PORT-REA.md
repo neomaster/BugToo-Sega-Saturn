@@ -191,5 +191,5 @@ rea decompile build-static\bugtoo.exe main --format json
 
 ## Resumo do Estado Atual no Roteiro
 
-- **Concluído**: Etapas 0, 1, 2, 3, 4.1–4.8, **Passos 5.1–5.5B** (`.APC` real, multi-`ACTR`, `.SEQ`+`.COL`, Z-buffer `.BUM` com paleta completa de **2048 cores** + grade `+0x2C` + culling `FUN_06006ee0`, **66/66** modelos `.3DD`, tabelas TM1 de `DUCKPLAY.BFF`, interpretador nativo `-AICODE-` de `0x0601A334`/`0x060467B4` validado em `MUMSPRNG`/`BUGSTOP`) e **Etapa 6** (`MSVC /MT /W4 /WX` 0 warnings, **13/13 CTest** em 2,31s, `btverify 97/97`, `bugtoo --check` `sfx=453`, REA PE-imports v4 `ev_37eeab29...` com zero drift).
-- **Próximo marco (Etapa 7 / Paridade Visual)**: refinar decodificação de tiles 2×2 8×8 de `BACK` VDP2 (`back_vdp2.c`), completar eventuais opcodes de movimento de inimigos/plataformas móveis `.OUT` e realizar comparação visual quadro-a-quadro em emulador Sega Saturn.
+- **Concluído**: Repositório público **`neomaster/BugToo-Sega-Saturn`** criado e sincronizado, Etapas 0–4, **Passos 5.1–5.5B**, **Etapa 6** e ajuste VDP2 da **Etapa 7** (`2×2` células `8×8` em `back_vdp2.c` validado em `LEGALS`/`TITLE`/`DESERT1` + `MSVC /MT /W4 /WX` 0 warnings, **13/13 CTest** em 2,55s, `btverify 97/97`, REA PE-imports v5 `ev_e6834350...` sem drift).
+- **Próximo marco (Etapa 7 — continuação)**: completar eventuais opcodes vetoriais/syscalls secundários de inimigos e realizar comparação visual quadro-a-quadro em emulador Sega Saturn.

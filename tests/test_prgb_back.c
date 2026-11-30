@@ -49,6 +49,17 @@ int main(void) {
         return 1;
     }
     bt_back_render(&bs, img->rgba, BT_FB_W, BT_FB_H, 0, 0);
+    unsigned logo_green = 0u;
+    for (unsigned y = 40u; y < 140u; ++y) {
+        for (unsigned x = 40u; x < 280u; ++x) {
+            const uint8_t *px = img->rgba + ((size_t)y * BT_FB_W + x) * 4u;
+            if (px[1] > 160u && px[1] > px[2] + 60u) logo_green++;
+        }
+    }
+    if (logo_green < 500u) {
+        fprintf(stderr, "TITLE VDP2 2x2 cell check failed: green_px=%u\n", logo_green);
+        return 1;
+    }
     bt_back_free(&bs);
     free(buf);
     free(img);

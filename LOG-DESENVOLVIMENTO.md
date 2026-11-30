@@ -97,3 +97,18 @@
   - `btverify --scan-assets`: `97/97 checks passed, 11/11 audio tracks`, `BFF parsed 70/70, AVI headers 10/10`.
   - `bugtoo --check --autoplay --mute`: `frames=325 mode=8 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=1 sprites=35 sfx=453 duckplay=1 apc=1 actr=1 score=1000`.
   - Auditoria REA PE (`docs/rea-bugtoo-pe-imports-v4.json`, `ev_37eeab29e9a1158005d0583bdbfae01cf24c6a43b2a2f5a6a416df90b6094b22`): **zero drift** vs v3 (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).
+
+---
+
+## §9 — Repositório GitHub e Etapa 7 (Decodificação de Células VDP2 `2×2` `8×8`)
+
+- **Repositório GitHub criado (`neomaster/BugToo-Sega-Saturn`, Public)**: commit inicial `52699ee` (`92` arquivos de código, scripts Ghidra, manifesto e evidências REA JSON; zero assets comerciais do disco).
+- **Engenharia Reversa VDP2 (`tools/DumpBackVdp2.java` → `docs/ghidra-backvdp2.txt`)**:
+  - `FUN_0600a510` confirmou que os padrões `16×16` dos 27 layers `BACK` (todos `16×16`, `spl=512` B, índice baseado em `0`) utilizam layout de hardware Sega Saturn VDP2 **2×2 de células `8×8`** (`64` bytes por célula = `256` bytes por tile).
+- **Correção em `src/core/back_vdp2.c` & `tests/test_prgb_back.c`**:
+  - Substituída a leitura linear `py * tw + px` pela indexação em blocos `2×2` row-major `((py >> 3) * 2 + (px >> 3)) * 64 + (py & 7) * 8 + (px & 7)` e removida a omissão de `tid == 0` / fallback `tid - 1`.
+  - Adicionada asserção de pixels verdes do logotipo na tela-título em `tests/test_prgb_back.c`.
+- **Verificação pós-Etapa 7**:
+  - Build MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `316.928` B, SHA-256 `6293b1f168445144abdcc23a2af026cd5e907ccedfd5b46ca2d31604b1fb6c23`).
+  - **13/13 CTest aprovados** (2,55s), `btverify --scan-assets` **97/97**, `bugtoo --check` (`sfx=453`, `stages_cleared=1`) com capturas limpas (`SEGA™`, `Bug Too!`, estátuas de Anúbis e colunas em `DESERT1`).
+  - Auditoria REA PE v5 (`docs/rea-bugtoo-pe-imports-v5.json`, `ev_e6834350a474ba821d12243b8c2e8d9a2965d9c771c915dffee05b1b8066a0c0`): **zero drift** vs v4 (`4` DLLs, `121` imports, `imphash a5304815df9eb76bcf72436e3526c033`).

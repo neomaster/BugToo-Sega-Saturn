@@ -17,6 +17,7 @@ Ambiente verificado via `rea doctor --client antigravity --json` (`rea@6.8.0`):
 | `rea inspect-byte-entropy` | `DESERT1.AIB` (51.228 B) | **Observado**: `file_entropy = 3.378` (diretório de `0x7D0` bytes + 47 scripts `-AICODE-` de baixo/médio conteúdo entrópico) | `ev_138f8114edb42a29f43530dc702784c39980051744da58ff44c3b1beeb039ac0` (`docs/rea-aiai-entropy.json`) |
 | `rea inspect-pe-imports` | `build-static/bugtoo.exe` v3 pós-Passo 5.5A (PE x86_64) | **Observado**: `300.032` B, SHA-256 `7bc2332f310813311b34d898d7531fe15e185b2b46f02e16825b5cb5466afbc4`, zero drift vs v2 (`examined_dlls = 4`, `imports = 121`, `delay_imports = 0`, `imphash = a5304815df9eb76bcf72436e3526c033`) | `ev_8ee5a24162aedb79e73b9539e383722c094eaea49447f4857333e643096144ab` (`docs/rea-bugtoo-pe-imports-v3.json`) |
 | `rea inspect-pe-imports` | `build-static/bugtoo.exe` v4 pós-Passo 5.5B (PE x86_64) | **Observado**: `316.928` B, SHA-256 `04308b638e85c54c561e2dfa948558487c57afe1015595765fcef8aa1ef0b8c8`, zero drift vs v3 (`examined_dlls = 4`, `imports = 121`, `delay_imports = 0`, `imphash = a5304815df9eb76bcf72436e3526c033`) | `ev_37eeab29e9a1158005d0583bdbfae01cf24c6a43b2a2f5a6a416df90b6094b22` (`docs/rea-bugtoo-pe-imports-v4.json`) |
+| `rea inspect-pe-imports` | `build-static/bugtoo.exe` v5 pós-Etapa 7 VDP2 (PE x86_64) | **Observado**: `316.928` B, SHA-256 `6293b1f168445144abdcc23a2af026cd5e907ccedfd5b46ca2d31604b1fb6c23`, zero drift vs v4 (`examined_dlls = 4`, `imports = 121`, `delay_imports = 0`, `imphash = a5304815df9eb76bcf72436e3526c033`) | `ev_e6834350a474ba821d12243b8c2e8d9a2965d9c771c915dffee05b1b8066a0c0` (`docs/rea-bugtoo-pe-imports-v5.json`) |
 
 - **SHA-256 observado de `/0.BIN`**: `63c2cb99dc2ecabe73b18e772150eb860c26badaf01a54594cf174afa0f9ea6f`.
 
@@ -39,6 +40,7 @@ Ambiente verificado via `rea doctor --client antigravity --json` (`rea@6.8.0`):
 | `0x06005E58` / `0x06005E80` | Callbacks de `SLIDESHW.BFF` e `CREDITS.BFF` | `docs/ghidra-decoders.txt` |
 | `0x06006048` | `bmap_init` (carrega `.BUM`: quads 20B, vértices 14B, texturas 12B, paleta CRAM 512B) | `docs/ghidra-compression.txt` |
 | `0x060085D0` | Descompressor LZ/RLE compartilhado (`PRGB`, `BMAP`, `.GRA`) | `docs/ghidra-compression.txt` |
+| `0x0600A510` / `0x06016BF0` | Carregador VDP2 `.MAP`/`.CHA` (`16×16` em células `2×2` de `8×8`, `tid * 2` no Pattern Name) e parser `bff_BACK` | `docs/ghidra-backvdp2.txt` |
 | `0x06016AA0` | `bff_dispatch` (despacha os 15 tags BFF: `MAGG`, `BMAP`, `AIAI`, `ACTR`, `BACK`, `EBFF`, `BUGG`, `LBIN`, `PRGB`, `PAUS`, `PASS`, `PLAY`, `SNDD`, `PSPS`, `SUPR`) | `docs/ghidra-subsystems.txt` |
 | `0x06017784` | Tabela de dispatch de callbacks de engine (`124` ponteiros em RAM `0x060FDC00`) | `docs/ghidra-subsystems.txt`; `docs/ghidra-aivm.txt` |
 | `0x0601A334` / `0x060467B4` | Interpretador `-AICODE-` (2 fibers) + tabela de **185 opcodes** (`0x00..0xB8`) | `docs/ghidra-aiinterp.txt`; `docs/ghidra-aiops.txt` |

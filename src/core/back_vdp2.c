@@ -71,28 +71,26 @@ static int decode_single_bgr(const uint8_t *sub, size_t sub_size, uint32_t layer
         for (unsigned tx = 0; tx < mw; ++tx) {
             uint16_t entry = rd_be16(map + 8u + ((size_t)ty * mw + tx) * 2u);
             unsigned tid = entry & 0x3FFFu;
-            if (tid == 0) continue;
             size_t tstride = is_4bpp ? tile_bytes_4bpp : tile_bytes_8bpp;
             size_t toff = (size_t)tid * tstride;
-            if (toff + tstride > cha_sz) {
-                /* Some maps use 0-based indexing without blank tile 0 */
-                if (tid > 0 && (size_t)(tid - 1u) * tstride + tstride <= cha_sz) {
-                    toff = (size_t)(tid - 1u) * tstride;
-                } else {
-                    continue;
-                }
-            }
+            if (toff + tstride > cha_sz) continue;
+
             const uint8_t *td = cha + toff;
+            int vdp2_2x2_cells = (tw == 16u && th == 16u);
             for (unsigned py = 0; py < th; ++py) {
                 unsigned dy = ty * th + py;
                 for (unsigned px = 0; px < tw; ++px) {
                     unsigned dx = tx * tw + px;
+                    /* Saturn VDP2 16x16 patterns store 2x2 row-major 8x8 character cells (FUN_0600a510) */
+                    size_t pidx_in_tile = vdp2_2x2_cells
+                        ? (size_t)(((py >> 3) * 2u + (px >> 3)) * 64u + (py & 7u) * 8u + (px & 7u))
+                        : ((size_t)py * tw + px);
                     uint8_t idx;
                     if (is_4bpp) {
-                        uint8_t byte = td[(py * tw + px) / 2u];
+                        uint8_t byte = td[pidx_in_tile / 2u];
                         idx = ((px & 1u) == 0) ? (uint8_t)(byte >> 4) : (uint8_t)(byte & 0x0Fu);
                     } else {
-                        idx = td[py * tw + px];
+                        idx = td[pidx_in_tile];
                     }
                     uint8_t *dst = rgba + ((size_t)dy * img_w + dx) * 4u;
                     memcpy(dst, pal[idx], 4u);
