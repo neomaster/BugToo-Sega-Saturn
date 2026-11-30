@@ -242,9 +242,7 @@ static void sfx_mix_frames(int16_t *dst, unsigned nframes) {
     if (vol < 0) vol = 0;
     if (vol > 15) vol = 15;
     const int muted = (g_muted != 0);
-    /* Mono SFX always writes dual-mono; g_stereo still sampled so host
-       mute/stereo controls stay coherent with the CD-DA path. */
-    const LONG stereo_on = g_stereo;
+    const int stereo_on = (g_stereo != 0);
 
     EnterCriticalSection(&g_sfx_cs);
     for (unsigned f = 0; f < nframes; ++f) {
@@ -264,13 +262,14 @@ static void sfx_mix_frames(int16_t *dst, unsigned nframes) {
                 if (idx + 1u >= v->length) {
                     s = (int32_t)v->pcm[idx];
                 } else {
+                    /* Linear resample: interpolate between adjacent PCM16 samples. */
                     const int32_t s0 = (int32_t)v->pcm[idx];
                     const int32_t s1 = (int32_t)v->pcm[idx + 1u];
                     const int32_t frac = (int32_t)(v->phase & 0xFFFFu);
                     s = s0 + (int32_t)(((int64_t)(s1 - s0) * frac) >> 16);
                 }
 
-                /* Linear attack / release envelope (32 output samples). */
+                /* Linear attack / release envelope (32 output frames). */
                 int32_t env = 256;
                 if (v->frames_out < (uint32_t)SFX_ENV_LEN) {
                     env = (int32_t)((v->frames_out * 256u) / (uint32_t)SFX_ENV_LEN);
@@ -309,7 +308,7 @@ static void sfx_mix_frames(int16_t *dst, unsigned nframes) {
         }
 
         const int16_t out = (int16_t)sfx_clamp_i16(sum);
-        /* Mono clip -> dual-mono L/R whether or not stereo mode is on. */
+        /* Mono PCM8 → dual-mono. g_stereo sampled for CD-DA coherence; mono stays centered. */
         dst[f * 2u] = out;
         dst[f * 2u + 1u] = out;
         (void)stereo_on;
