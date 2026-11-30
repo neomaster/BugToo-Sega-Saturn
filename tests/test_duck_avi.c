@@ -52,6 +52,28 @@ int main(void) {
             free(buf);
             return 1;
         }
+        /* A/V sync: positive frame duration, DK3 stereo @ 44.1 kHz, non-silent PCM */
+        if (avi.us_per_frame == 0u || avi.pcm_rate != 44100u || avi.pcm_channels != 2u ||
+            !avi.pcm || avi.pcm_samples < 2u) {
+            fprintf(stderr, "A/V sync invalid on %s (uspf=%u rate=%u ch=%u pcm=%zu)\n",
+                    k_avis[i], avi.us_per_frame, avi.pcm_rate, avi.pcm_channels, avi.pcm_samples);
+            bt_duck_avi_close(&avi);
+            free(buf);
+            return 1;
+        }
+        {
+            int pcm_nonzero = 0;
+            size_t ncheck = avi.pcm_samples < 4096u ? avi.pcm_samples : 4096u;
+            for (size_t s = 0; s < ncheck; ++s) {
+                if (avi.pcm[s] != 0) { pcm_nonzero = 1; break; }
+            }
+            if (!pcm_nonzero) {
+                fprintf(stderr, "PCM stereo samples all zero on %s\n", k_avis[i]);
+                bt_duck_avi_close(&avi);
+                free(buf);
+                return 1;
+            }
+        }
         for (int f = 0; f < 5; ++f) {
             if (bt_duck_avi_step(&avi) != 0) break;
         }
@@ -60,11 +82,26 @@ int main(void) {
             free(buf);
             return 1;
         }
+        /* Decoded RGB must contain live pixels after TM1 step */
+        {
+            int rgb_nonzero = 0;
+            if (avi.frame_rgb && avi.frame_rgb_size > 0) {
+                for (size_t p = 0; p < avi.frame_rgb_size; ++p) {
+                    if (avi.frame_rgb[p] != 0) { rgb_nonzero = 1; break; }
+                }
+            }
+            if (!rgb_nonzero) {
+                fprintf(stderr, "decoded RGB pixels all zero on %s\n", k_avis[i]);
+                bt_duck_avi_close(&avi);
+                free(buf);
+                return 1;
+            }
+        }
         bt_duck_avi_close(&avi);
         free(buf);
     }
 
     cd_close(&cd);
-    printf("test_duck_avi: PASS (DUCKPLAY.BFF TM1 tables + DK3 0x0062 stereo)\n");
+    printf("test_duck_avi: PASS (DUCKPLAY.BFF TM1 tables + DK3 0x0062 stereo + A/V sync)\n");
     return 0;
 }

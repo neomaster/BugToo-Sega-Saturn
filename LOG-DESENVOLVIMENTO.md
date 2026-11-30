@@ -133,3 +133,21 @@
   - Rebuild limpo MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `320.512` B, SHA-256 `9A199D888F51EFFD13E2A0AE8608D526064005C33148C8F01D7230EE1DBB98FC`).
   - **13/13 CTest** aprovados em `2,43 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 sfx=453 score=1000`).
   - Auditoria REA PE v6 (`docs/rea-bugtoo-pe-imports-v6.json`, `ev_d3eb6bac58a170f6d6075981397bc5e928fad49911e9f4c907bb3bc6217c5e8f`): **zero drift** vs v5 (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).
+
+---
+
+## §11 — Conclusão do Roteiro REA (Marcos A–D: VM 185/185, Clipping 3D/`1/z`, Marco C via Grok e Suíte 6 Mundos)
+
+- **Marco C (delegado e executado pelo Grok CLI `--prompt-file`)**:
+  - `src/core/sndd_pcm.c`: implementada `ton_sample_rate_from_layer` usando escala exponencial inteira `2^(semis/12)` (`105946/100000`) sobre `lay[24]==0xE0` / `lay[25]`, neutros `0x50`/`0x54` em `11025` Hz, clampada em `[8000, 44100]` Hz.
+  - `src/core/duck_avi.c`: corrigida propagação `y_pred = y2` ao longo da linha em `decode_tm1_frame`, clamping no blending interframe, proteção `avail < 2` no DK3 e sanitização de `us_per_frame`/`pcm_rate`/`pcm_channels`.
+  - `tests/test_bmap_sprite.c` e `tests/test_duck_avi.c`: reforçadas asserções de taxa `[8000, 44100]`, integridade dos bancos `SNDD`, `us_per_frame > 0`, `pcm_rate == 44100`, PCM não nulo e pixels RGB vivos.
+- **Marco A — VM `-AICODE-` 185/185 (`src/core/aiai.h`, `src/core/aiai.c`, `tests/test_3dd_aiai.c`)**:
+  - Portados todos os **54 opcodes restantes** (`0x2F..0x32`, `0x37`, `0x3C`, `0x3F`, `0x41`, `0x4C`, `0x5A..0x63`, `0x67..0x6B`, `0x6E..0x70`, `0x74`, `0x82`, `0x87..0x89`, `0x97`, `0x99..0x9A`, `0x9C`, `0x9E..0xA3`, `0xA6..0xAE`, `0xB2..0xB3`, `0xB7..0xB8`), atingindo **185/185 opcodes (`0x00..0xB8`, missing=[])** verificados estaticamente e por testes sintéticos + reais em 6 mundos.
+- **Marco B — Renderizador 3D VDP1 (`src/core/bmap.c`, `src/core/game_state.c`)**:
+  - Implementado *near-plane clipping* em espaço de câmera (`z >= 16.0`), interpolação perspectiva exata em `1/z` em `fill_tri_tex_z`, Z-flip por bit `0x0080` (`DAT_06007174 = 0x0080` em `FUN_06006ee0`) e fallback do marcador `GOAL` condicionado à ausência de sprite `BT_AI_GOAL`.
+- **Marco D — Portão Final & Auditoria REA (`tests/test_game_state.c`, `build-static\bugtoo.exe`)**:
+  - `tests/test_game_state.c` ampliado para executar ciclos reais de VM + Z-buffer nos **6 mundos** (`DESERT1`, `HAUNTED1`, `KARNIV1`, `WATER1`, `SPACE1`, `PSYCH1`) e roundtrip `BUG_TOO_SAV`.
+  - Rebuild limpo MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `325.632` B, SHA-256 `23DE5E20090BE304405EBD8527E3214697002DBE7822809E8086EAC454E4E5E5`).
+  - **13/13 CTest aprovados** em `4,62 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_loaded=4 stages_cleared=1 sfx=454 score=1000`).
+  - Auditoria REA PE v7 (`docs/rea-bugtoo-pe-imports-v7.json`, `ev_c4e21f3367602942e0c902647f1a1a856b9d4a96eae3395d7111cecd56b6747e`): **zero drift** (`4` DLLs, `121` imports, `0` delay imports, `imphash a5304815df9eb76bcf72436e3526c033`).

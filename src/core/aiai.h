@@ -96,7 +96,8 @@ typedef struct {
 
     bt_ai_fiber fibers[2];
     int32_t vars[BT_AI_VAR_COUNT];      /* +0xB0 .. +0x12C */
-    int32_t ext_fields[BT_AI_EXT_COUNT];/* +0x100 .. +0x1FC mirror */
+    int32_t saved_vars[BT_AI_VAR_COUNT];/* 0xA2/0xA3 snapshot buffer */
+    int32_t ext_fields[BT_AI_EXT_COUNT];/* +0x000 .. +0x1FC mirror */
     int32_t parent_idx;
     int32_t last_found_idx;
 } bt_ai_actor;
@@ -112,8 +113,20 @@ typedef struct {
     uint32_t opcodes_executed;
     uint32_t btn_held;
     uint32_t btn_pressed;
-    int32_t scratch_vec[6]; /* 0x64..0x66 / 0x71..0x73 / 0x78 mirror (0x0605de40) */
-    int32_t scratch_cam[3]; /* 0x75..0x77 mirror (0x0605de98..0x0605dea0) */
+    uint32_t cam_lock;
+    int32_t cam_speed;
+    int32_t cam_target;
+    uint32_t cam_mode;
+    uint32_t hero_kind;
+    uint32_t level_id;
+    uint32_t stage_var;
+    uint32_t stage_mode_flag;
+    int32_t global_step;
+    int32_t global_regs[32];    /* 0xA8/0xA9 cross-actor registers (0x0605C560) */
+    int32_t shared_a[64];       /* 0x68/0x6A table (0x0605C410) */
+    int32_t shared_b[64];       /* 0x69/0x6B table (0x0605C4A0) */
+    int32_t scratch_vec[6];     /* 0x64..0x66 / 0x71..0x73 / 0x78 mirror (0x0605de40) */
+    int32_t scratch_cam[3];     /* 0x75..0x77 mirror (0x0605de98..0x0605dea0) */
     int requested_sfx[8];
     int requested_sfx_count;
     int requested_level_id;

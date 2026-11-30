@@ -64,15 +64,39 @@ int main(void) {
     bt_game_render(g);
 
     g->save.hero = 2u; /* SuperFly */
-    if (bt_game_load_level(g, 10) != 0 || !g->used_apc_spawns) return 1; /* HAUNTED1.BFF */
-    bt_game_step(g, BT_PAD_START);
-    bt_game_render(g);
+    static const int k_world_first_ids[6] = { 1, 10, 27, 34, 15, 47 };
+    for (int wi = 0; wi < 6; ++wi) {
+        if (bt_game_load_level(g, k_world_first_ids[wi]) != 0 ||
+            !g->used_apc_spawns || !g->bmap.valid || g->aiai_bank.script_count == 0) {
+            fprintf(stderr, "6-world check failed loading level id=%d\n", k_world_first_ids[wi]);
+            return 1;
+        }
+        g->ai_world.opcodes_executed = 0u;
+        for (int sf = 0; sf < 12; ++sf) {
+            bt_game_step(g, (sf == 2) ? BT_PAD_RIGHT : 0u);
+            bt_game_render(g);
+        }
+        if (g->ai_world.opcodes_executed == 0u) {
+            fprintf(stderr, "6-world VM did not execute on level id=%d\n", k_world_first_ids[wi]);
+            return 1;
+        }
+    }
+
+    /* Verify BUG_TOO_SAV save/load roundtrip persistence */
+    g->save.score = 12345u;
+    g->save.lives = 7u;
+    if (bt_save_write(&g->save, sav) != 0) return 1;
+    bt_save_data loaded;
+    if (bt_save_load(&loaded, sav) != 0 || loaded.score != 12345u || loaded.lives != 7u || loaded.hero != 2u) {
+        fprintf(stderr, "BUG_TOO_SAV save/load roundtrip failed\n");
+        return 1;
+    }
 
     bt_game_shutdown(g);
     free(g);
     cd_close(&cd);
     remove(sav);
 
-    printf("test_game_state: PASS (APC+multi-ACTR+SEQ/COL+Zbuf+DUCKPLAY+full autoplay)\n");
+    printf("test_game_state: PASS (6 worlds+APC+multi-ACTR+SEQ/COL+Zbuf+DUCKPLAY+BUG_TOO_SAV+autoplay)\n");
     return 0;
 }

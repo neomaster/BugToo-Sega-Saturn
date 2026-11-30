@@ -22,6 +22,34 @@ static int is_valid_ton_header(const uint8_t *ton, size_t ton_size) {
            (size_t)plfo_off < ton_size;
 }
 
+/*
+ * SCSP .TON layer[24..25]: when lay[24]==0xE0, lay[25] is the MIDI base note.
+ * Neutral notes 0x50/0x54 (and unmapped/out-of-range) map to 11025 Hz.
+ * Other notes in [0x24..0x6C] scale from 0x50 by 2^(semis/12), clamped to
+ * [8000, 44100]. Uses integer 2^(1/12) ≈ 105946/100000 (no libm).
+ */
+static unsigned ton_sample_rate_from_layer(const uint8_t *lay) {
+    unsigned rate = 11025u;
+    if (lay[24] == 0xE0u) {
+        unsigned note = lay[25];
+        if (note >= 0x24u && note <= 0x6Cu && note != 0x50u && note != 0x54u) {
+            int semis = (int)note - 0x50;
+            unsigned long long r = 11025ull;
+            if (semis > 0) {
+                while (semis-- > 0) r = (r * 105946ull) / 100000ull;
+            } else {
+                while (semis++ < 0) r = (r * 100000ull) / 105946ull;
+            }
+            if (r < 8000ull) rate = 8000u;
+            else if (r > 44100ull) rate = 44100u;
+            else rate = (unsigned)r;
+        }
+    }
+    if (rate < 8000u) rate = 8000u;
+    if (rate > 44100u) rate = 44100u;
+    return rate;
+}
+
 static void add_ton_bank(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out) {
     if (!is_valid_ton_header(ton, ton_size) || out->clip_count >= BT_SNDD_MAX_CLIPS) return;
     uint16_t mixer_off = rd_be16(ton + 0u);
@@ -84,7 +112,7 @@ static void add_ton_bank(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out)
             }
             out->clips[out->clip_count].pcm8 = buf;
             out->clips[out->clip_count].length = samples;
-            out->clips[out->clip_count].sample_rate = 11025u;
+            out->clips[out->clip_count].sample_rate = ton_sample_rate_from_layer(lay);
             out->clip_count++;
         }
     }

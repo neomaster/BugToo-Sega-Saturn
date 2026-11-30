@@ -1190,7 +1190,16 @@ void bt_game_render(bt_game *g) {
     }
 
     float sx, sy, depth;
-    if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->goal_x, g->goal_y + 32.0f, g->goal_z, &sx, &sy, &depth) &&
+    int goal_has_sprite = 0;
+    for (int i = 0; i < g->stage_prop_count; ++i) {
+        if (g->stage_props[i].role == BT_AI_GOAL &&
+            bt_game_find_actor_sprite(g, g->stage_props[i].actor_id) != NULL) {
+            goal_has_sprite = 1;
+            break;
+        }
+    }
+    if (!goal_has_sprite &&
+        bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->goal_x, g->goal_y + 32.0f, g->goal_z, &sx, &sy, &depth) &&
         depth < 1400.0f) {
         int rad = (int)(3200.0f / depth);
         if (rad < 6) rad = 6;

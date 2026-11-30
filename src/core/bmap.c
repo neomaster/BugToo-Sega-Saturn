@@ -312,8 +312,9 @@ int bt_bmap_floor_y(const bt_bmap *bm, float wx, float wz, float max_y, float *o
     return found;
 }
 
-int bt_bmap_project(const bt_bmap_camera *cam, unsigned fb_w, unsigned fb_h,
-                    float wx, float wy, float wz, float *sx, float *sy, float *depth) {
+static void bmap_world_to_view(const bt_bmap_camera *cam,
+                               float wx, float wy, float wz,
+                               float *vx, float *vy, float *vz) {
     float dx = wx - cam->cam_x;
     float dy = wy - cam->cam_y;
     float dz = wz - cam->cam_z;
@@ -323,8 +324,15 @@ int bt_bmap_project(const bt_bmap_camera *cam, unsigned fb_w, unsigned fb_h,
 
     float rx = dx * cy + dz * syaw;
     float rz = -dx * syaw + dz * cy;
-    float ry = dy * cp - rz * sp;
-    float tz = dy * sp + rz * cp;
+    *vx = rx;
+    *vy = dy * cp - rz * sp;
+    *vz = dy * sp + rz * cp;
+}
+
+int bt_bmap_project(const bt_bmap_camera *cam, unsigned fb_w, unsigned fb_h,
+                    float wx, float wy, float wz, float *sx, float *sy, float *depth) {
+    float rx, ry, tz;
+    bmap_world_to_view(cam, wx, wy, wz, &rx, &ry, &tz);
 
     if (tz < 12.0f) return 0;
     float inv = cam->fov / tz;
@@ -373,8 +381,15 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
     if (minx > maxx || miny > maxy) return;
 
     float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-    if (fabsf(area) < 0.5f) return;
+    if (fabsf(area) < 0.25f) return;
     float inv_area = 1.0f / area;
+
+    float iz0 = 1.0f / z0;
+    float iz1 = 1.0f / z1;
+    float iz2 = 1.0f / z2;
+    float u0z = u0 * iz0, v0z = v0 * iz0;
+    float u1z = u1 * iz1, v1z = v1 * iz1;
+    float u2z = u2 * iz2, v2z = v2 * iz2;
 
     unsigned tw = (tex && tex->pixels_rgba && tex->w > 0) ? tex->w : 0u;
     unsigned th = (tex && tex->pixels_rgba && tex->h > 0) ? tex->h : 0u;
@@ -390,8 +405,10 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
             float w2 = 1.0f - w0 - w1;
             if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
 
+            float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+            if (iz <= 1e-6f) continue;
+            float pz = 1.0f / iz;
             size_t pidx = (size_t)py * w + (size_t)px;
-            float pz = w0 * z0 + w1 * z1 + w2 * z2;
             if (zbuf) {
                 if (pz >= zbuf[pidx]) continue;
                 zbuf[pidx] = pz;
@@ -399,9 +416,13 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
 
             uint8_t r, g, b;
             if (tw > 0 && th > 0) {
-                unsigned tu = (unsigned)((int)((w0 * u0 + w1 * u1 + w2 * u2) * (float)tw_mask)) & tw_mask;
-                unsigned tv = (unsigned)((int)((w0 * v0 + w1 * v1 + w2 * v2) * (float)th_mask)) & th_mask;
-                const uint8_t *tp = tex->pixels_rgba + ((size_t)tv * tw + tu) * 4u;
+                float uf = (w0 * u0z + w1 * u1z + w2 * u2z) * pz;
+                float vf = (w0 * v0z + w1 * v1z + w2 * v2z) * pz;
+                int iui = (int)(uf * (float)tw_mask + 0.5f);
+                int ivi = (int)(vf * (float)th_mask + 0.5f);
+                if (iui < 0) iui = 0; else if ((unsigned)iui > tw_mask) iui = (int)tw_mask;
+                if (ivi < 0) ivi = 0; else if ((unsigned)ivi > th_mask) ivi = (int)th_mask;
+                const uint8_t *tp = tex->pixels_rgba + ((size_t)(unsigned)ivi * tw + (unsigned)iui) * 4u;
                 r = (uint8_t)(((unsigned)tp[0] * shade) >> 8);
                 g = (uint8_t)(((unsigned)tp[1] * shade) >> 8);
                 b = (uint8_t)(((unsigned)tp[2] * shade) >> 8);
@@ -418,6 +439,63 @@ static void fill_tri_tex_z(uint8_t *fb, float *zbuf, unsigned w, unsigned h,
     }
 }
 
+typedef struct {
+    float vx, vy, vz, u, v;
+} bmap_clip_vert;
+
+static void draw_clipped_tri_z(const bmap_clip_vert tri[3],
+                               const bt_bmap_camera *cam,
+                               const bt_bmap_tex *tex, uint8_t shade,
+                               uint8_t *fb_rgba, float *zbuf,
+                               unsigned fb_w, unsigned fb_h) {
+    const float near_z = 16.0f;
+    bmap_clip_vert poly[6];
+    int n = 0;
+
+    for (int i = 0; i < 3; ++i) {
+        const bmap_clip_vert *cur = &tri[i];
+        const bmap_clip_vert *nxt = &tri[(i + 1) % 3];
+        int cin = (cur->vz >= near_z);
+        int nin = (nxt->vz >= near_z);
+        if (cin) poly[n++] = *cur;
+        if (cin != nin) {
+            float t = (near_z - cur->vz) / (nxt->vz - cur->vz);
+            bmap_clip_vert mid;
+            mid.vx = cur->vx + (nxt->vx - cur->vx) * t;
+            mid.vy = cur->vy + (nxt->vy - cur->vy) * t;
+            mid.vz = near_z;
+            mid.u  = cur->u + (nxt->u - cur->u) * t;
+            mid.v  = cur->v + (nxt->v - cur->v) * t;
+            poly[n++] = mid;
+        }
+    }
+    if (n < 3) return;
+
+    float sx[6], sy[6], sz[6];
+    int any_in = 0;
+    int all_far = 1;
+    for (int i = 0; i < n; ++i) {
+        float inv = cam->fov / poly[i].vz;
+        sx[i] = (float)fb_w * 0.5f + poly[i].vx * inv;
+        sy[i] = (float)fb_h * 0.5f - poly[i].vy * inv;
+        sz[i] = poly[i].vz;
+        if (poly[i].vz <= 2800.0f) all_far = 0;
+        if (sx[i] >= -64.0f && sx[i] < (float)fb_w + 64.0f &&
+            sy[i] >= -64.0f && sy[i] < (float)fb_h + 64.0f) {
+            any_in = 1;
+        }
+    }
+    if (!any_in || all_far) return;
+
+    for (int i = 1; i + 1 < n; ++i) {
+        fill_tri_tex_z(fb_rgba, zbuf, fb_w, fb_h,
+                       sx[0], sy[0], sz[0], poly[0].u, poly[0].v,
+                       sx[i], sy[i], sz[i], poly[i].u, poly[i].v,
+                       sx[i + 1], sy[i + 1], sz[i + 1], poly[i + 1].u, poly[i + 1].v,
+                       tex, shade);
+    }
+}
+
 void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
                          const bt_bmap_quad *q,
                          const bt_bmap_tex *textures, uint32_t tex_count,
@@ -430,32 +508,32 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
         return;
     }
 
-    float qx[4], qy[4], qz[4];
+    static const float ku[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
+    static const float kv[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    bmap_clip_vert qv[4];
     float zsum = 0.0f;
-    int any_in = 0;
+    int any_in_front = 0;
     for (int k = 0; k < 4; ++k) {
         const bt_bmap_vert *v = &verts[q->v[k]];
-        if (!bt_bmap_project(cam, fb_w, fb_h,
-                             (float)v->x + ox, (float)v->y + oy, (float)v->z + oz,
-                             &qx[k], &qy[k], &qz[k]) || qz[k] > 1850.0f) {
-            return;
-        }
-        zsum += qz[k];
-        if (qx[k] >= -32.0f && qx[k] < (float)fb_w + 32.0f &&
-            qy[k] >= -32.0f && qy[k] < (float)fb_h + 32.0f) {
-            any_in = 1;
-        }
+        bmap_world_to_view(cam, (float)v->x + ox, (float)v->y + oy, (float)v->z + oz,
+                           &qv[k].vx, &qv[k].vy, &qv[k].vz);
+        qv[k].u = ku[k];
+        qv[k].v = kv[k];
+        if (qv[k].vz >= 16.0f) any_in_front = 1;
+        zsum += (qv[k].vz > 16.0f ? qv[k].vz : 16.0f);
     }
-    if (!any_in) return;
+    if (!any_in_front) return;
 
     float z_avg = zsum * 0.25f;
+    if (z_avg > 2800.0f) return;
+
     float nlen = sqrtf((float)q->nx * q->nx + (float)q->ny * q->ny + (float)q->nz * q->nz);
     float light = 0.78f;
     if (nlen > 1.0f) {
         float dot = (q->nx * 0.35f + fabsf((float)q->ny) * 0.85f + q->nz * 0.40f) / nlen;
         light = 0.55f + 0.45f * (dot > 0.0f ? dot : -dot * 0.35f);
     }
-    float fog = 1.0f - (z_avg / 1900.0f);
+    float fog = 1.0f - (z_avg / 2400.0f);
     if (fog < 0.35f) fog = 0.35f;
     int sh = (int)(light * fog * 255.0f);
     if (sh < 48) sh = 48;
@@ -463,21 +541,27 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
     uint8_t shade = (uint8_t)sh;
     const bt_bmap_tex *tex = (textures && q->tex_id < tex_count) ? &textures[q->tex_id] : NULL;
 
-    fill_tri_tex_z(fb_rgba, zbuf, fb_w, fb_h,
-                   qx[0], qy[0], qz[0], 0.0f, 0.0f,
-                   qx[1], qy[1], qz[1], 1.0f, 0.0f,
-                   qx[2], qy[2], qz[2], 1.0f, 1.0f, tex, shade);
-    fill_tri_tex_z(fb_rgba, zbuf, fb_w, fb_h,
-                   qx[0], qy[0], qz[0], 0.0f, 0.0f,
-                   qx[2], qy[2], qz[2], 1.0f, 1.0f,
-                   qx[3], qy[3], qz[3], 0.0f, 1.0f, tex, shade);
+    bmap_clip_vert t0[3] = { qv[0], qv[1], qv[2] };
+    bmap_clip_vert t1[3] = { qv[0], qv[2], qv[3] };
+    draw_clipped_tri_z(t0, cam, tex, shade, fb_rgba, zbuf, fb_w, fb_h);
+    draw_clipped_tri_z(t1, cam, tex, shade, fb_rgba, zbuf, fb_w, fb_h);
 
     if (cam->wireframe) {
+        float sx[4], sy[4], sz[4];
+        int all_ok = 1;
         for (int e = 0; e < 4; ++e) {
-            int n = (e + 1) & 3;
-            draw_line(fb_rgba, fb_w, fb_h,
-                      (int)qx[e], (int)qy[e], (int)qx[n], (int)qy[n],
-                      80, 240, 140);
+            if (qv[e].vz < 16.0f) { all_ok = 0; break; }
+            float inv = cam->fov / qv[e].vz;
+            sx[e] = (float)fb_w * 0.5f + qv[e].vx * inv;
+            sy[e] = (float)fb_h * 0.5f - qv[e].vy * inv;
+            sz[e] = qv[e].vz;
+        }
+        (void)sz;
+        if (all_ok) {
+            for (int e = 0; e < 4; ++e) {
+                int n = (e + 1) & 3;
+                draw_line(fb_rgba, fb_w, fb_h, (int)sx[e], (int)sy[e], (int)sx[n], (int)sy[n], 80, 240, 140);
+            }
         }
     }
 }
@@ -508,12 +592,14 @@ void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
                 if (start_qi == 0xFFFFu) continue;
                 for (uint32_t qi = start_qi; qi < bm->quad_count; ++qi) {
                     const bt_bmap_quad *q = &bm->quads[qi];
-                    /* Backface check matching FUN_06006ee0 when flags16 bit 0x0200 (double-sided) is clear */
+                    /* Backface check matching FUN_06006ee0 when flags16 bit 0x0200 (double-sided) is clear,
+                     * with bit 0x0080 (DAT_06007174 = 0x0080) flipping the Z delta sign. */
                     if ((q->flags16 & 0x0200u) == 0u && q->v[0] < bm->vert_count) {
                         const bt_bmap_vert *v0 = &bm->verts[q->v[0]];
                         float vx = (float)v0->x - cam->cam_x;
                         float vy = (float)v0->y - cam->cam_y;
                         float vz = (float)v0->z - cam->cam_z;
+                        if ((q->flags16 & 0x0080u) != 0u) vz = -vz;
                         float dot = vx * (float)q->nx + vy * (float)q->ny + vz * (float)q->nz;
                         if (dot <= -256.0f) {
                             if ((q->flags & 0x80u) != 0) break;

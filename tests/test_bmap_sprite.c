@@ -93,10 +93,18 @@ int main(void) {
                 return 1;
             }
             for (int ci = 0; ci < sndd.clip_count; ++ci) {
-                if (!sndd.clips[ci].pcm8 || sndd.clips[ci].length < 128u || sndd.clips[ci].sample_rate < 8000u) {
-                    fprintf(stderr, "SNDD clip %d invalid\n", ci);
+                unsigned sr = sndd.clips[ci].sample_rate;
+                if (!sndd.clips[ci].pcm8 || sndd.clips[ci].length < 128u ||
+                    sr < 8000u || sr > 44100u) {
+                    fprintf(stderr, "SNDD clip %d invalid (len=%zu rate=%u)\n",
+                            ci, sndd.clips[ci].length, sr);
                     return 1;
                 }
+            }
+            /* Bank integrity: every clip stays inside [8 kHz, 44.1 kHz] after .TON pitch map */
+            if (sndd.clip_count < 40) {
+                fprintf(stderr, "SNDD bank integrity: expected >=40 clips, got %d\n", sndd.clip_count);
+                return 1;
             }
             bt_sndd_free(&sndd);
         }

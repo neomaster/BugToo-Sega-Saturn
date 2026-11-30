@@ -352,5 +352,51 @@ int main(void) {
         }
     }
 
+    /* Second synthetic suite for 185/185 expansion: 0x6A/0x68 shared, 0x89 find hero, 0x97 divmod, 0xA8/0xA9 globals, 0xB8 floor */
+    {
+        uint8_t syn2[0xA0];
+        memset(syn2, 0, sizeof(syn2));
+        size_t o = 0x48u;
+        #define EMIT16(v) do { syn2[o++] = (uint8_t)(((v) >> 8) & 0xFFu); syn2[o++] = (uint8_t)((v) & 0xFFu); } while (0)
+        /* var[0] = 25 -> store shared_a[3], load back; A8 global_reg[2] = 99 -> A9 into var[0]; 97 div by 4 on var[2] (wait: set var[2]=25) */
+        EMIT16(0x003Du); EMIT16(0xFFFFu); EMIT16(0u); EMIT16(25u); EMIT16(0u); /* var[0]=25 */
+        EMIT16(0x006Au); EMIT16(0xFFFFu); EMIT16(3u); /* shared_a[3] = 25 */
+        EMIT16(0x00A8u); EMIT16(0xFFFFu); EMIT16(8u); EMIT16(0xFFFFu); EMIT16(0u); EMIT16(99u); /* global_regs[2] = 99 */
+        EMIT16(0x00A9u); EMIT16(0xFFFFu); EMIT16(8u); /* var[0] = 99 */
+        EMIT16(0x003Du); EMIT16(0xFFFFu); EMIT16(0u); EMIT16(25u); EMIT16(2u); /* var[2] = 25 */
+        EMIT16(0x0097u); EMIT16(0xFFFFu); EMIT16(0u); EMIT16(4u); EMIT16(2u); /* var[2]=6, var[0]=1 */
+        EMIT16(0x00A2u); EMIT16(0xFFFFu); EMIT16(0u); EMIT16(4u); /* snapshot vars */
+        EMIT16(0x00B8u); /* var[0] = 2 (on ground since flags & 0x10 == 0) */
+        EMIT16(0x0089u); EMIT16(0xFFFFu); EMIT16(1u); EMIT16(0xFFFFu); EMIT16(0u); /* find hero -> var[0..2] */
+        EMIT16(0x0068u); EMIT16(0xFFFFu); EMIT16(3u); /* var[0] = shared_a[3] (25) */
+        EMIT16(0x0033u);
+        #undef EMIT16
+
+        bt_aiai_bank sb;
+        memset(&sb, 0, sizeof(sb));
+        sb.script_count = 1;
+        sb.scripts[0].actor_id = 778u;
+        sb.scripts[0].has_aicode = 1;
+        sb.scripts[0].bytecode = syn2;
+        sb.scripts[0].bytecode_size = (uint32_t)o;
+        sb.scripts[0].event_offsets[0] = 0x48u;
+
+        bt_ai_world *vw = (bt_ai_world *)calloc(1u, sizeof(bt_ai_world));
+        if (!vw) return 1;
+        bt_ai_world_init(vw, &sb);
+        bt_ai_world_spawn(vw, 1u, 0u, 10.0f, 20.0f, 30.0f, BT_ENT_HERO, 0);
+        int ai = bt_ai_world_spawn(vw, 778u, 0u, 0.0f, 0.0f, 0.0f, BT_ENT_ENEMY, 0);
+        bt_ai_world_step(vw);
+        const bt_ai_actor *A = &vw->actors[ai];
+        int ok2 = (vw->shared_a[3] == 25 && vw->global_regs[2] == 99 &&
+                   A->vars[0] == 25 && A->vars[1] == (20 << 16) && A->vars[2] == (30 << 16) &&
+                   A->saved_vars[0] == 1 && A->saved_vars[2] == 6);
+        free(vw);
+        if (!ok2) {
+            fprintf(stderr, "synthetic 185/185 expansion test failed\n");
+            return 1;
+        }
+    }
+
     return (total_3dd == 66) ? 0 : 1;
 }

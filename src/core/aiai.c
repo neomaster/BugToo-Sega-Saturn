@@ -221,8 +221,9 @@ static void wr_actor_field(bt_ai_actor *a, uint32_t off, int32_t val) {
     }
 }
 
-static int find_actor_slot(const bt_ai_world *w, uint32_t actor_id, uint32_t sub_type, int self_idx) {
-    if (actor_id == 1u && w->hero_idx >= 0 && w->hero_idx < w->actor_count) {
+static int find_exact_actor_slot(const bt_ai_world *w, uint32_t actor_id, uint32_t sub_type) {
+    if (actor_id == 1u && w->hero_idx >= 0 && w->hero_idx < w->actor_count &&
+        w->actors[w->hero_idx].active) {
         return w->hero_idx;
     }
     for (int i = 0; i < w->actor_count; ++i) {
@@ -232,7 +233,52 @@ static int find_actor_slot(const bt_ai_world *w, uint32_t actor_id, uint32_t sub
             return i;
         }
     }
+    return -1;
+}
+
+static int find_actor_slot(const bt_ai_world *w, uint32_t actor_id, uint32_t sub_type, int self_idx) {
+    int exact = find_exact_actor_slot(w, actor_id, sub_type);
+    if (exact >= 0) return exact;
     return (self_idx >= 0) ? self_idx : 0;
+}
+
+static int32_t vm_isqrt_i64(uint64_t n) {
+    if (n == 0u) return 0;
+    uint64_t x = n;
+    uint64_t y = (x + 1u) >> 1;
+    while (y < x) {
+        x = y;
+        y = (x + n / x) >> 1;
+    }
+    return (int32_t)x;
+}
+
+static int32_t vm_invoke_engine_cb(bt_ai_world *w, const bt_ai_actor *A,
+                                   uint32_t fn, const int32_t *args, int nargs) {
+    (void)A;
+    if (fn == 23u) return (int32_t)vm_rng_next(w);
+    if (fn == 3u)  return (w->hero_idx >= 0) ? w->hero_idx : 0;
+    if (fn == 4u && nargs >= 1) return args[0];
+    if (fn == 5u && nargs >= 2) return args[0] + args[1];
+    return 0;
+}
+
+static int vm_spawn_child(bt_ai_world *w, int parent_idx, uint32_t aid, uint32_t sub,
+                          int32_t x_16, int32_t y_16, int32_t z_16) {
+    int cidx = bt_ai_world_spawn(w, aid, sub,
+                                 (float)x_16 / 65536.0f,
+                                 (float)y_16 / 65536.0f,
+                                 (float)z_16 / 65536.0f,
+                                 BT_ENT_PROP, -1);
+    if (cidx >= 0 && cidx < w->actor_count) {
+        bt_ai_actor *C = &w->actors[cidx];
+        C->parent_idx = parent_idx;
+        wr_actor_field(C, 0x124u, parent_idx);
+        if (parent_idx >= 0 && parent_idx < w->actor_count) {
+            C->flags |= (w->actors[parent_idx].flags & 0x0Fu);
+        }
+    }
+    return cidx;
 }
 
 static bt_ai_actor *resolve_target_actor(bt_ai_world *w, const bt_ai_actor *self, int fiber_idx, int val_slot) {
@@ -250,51 +296,6 @@ static void queue_sfx(bt_ai_world *w, int sfx_id) {
     if (w->requested_sfx_count < 8) {
         w->requested_sfx[w->requested_sfx_count++] = sfx_id;
     }
-}
-
-/* Operand skip signatures verified from docs/ghidra-aiops.txt for unimplemented opcodes */
-static int skip_unimplemented_op(const bt_ai_script *sc, uint16_t op, uint32_t *pc) {
-    /* Table: '1'=arg16, '3'=arg32, 'V'=u16 var idx, 'S'=str7(14B) */
-    static const char *const sigs[185] = {
-        /* 00..0F */ "", "1", "11", "", "", "3", "3", "3", "3", "", "", "", "", "", "", "",
-        /* 10..1F */ "11", "11", "11", "", "", "", "3", "3", "3", "3", "3", "3", "3", "3", "13", "1",
-        /* 20..2F */ "1", "133", "133", "1", "3", "", "31", "31", "31", "3", "3", "1", "V33", "133", "1", "3",
-        /* 30..3F */ "3", "3", "", "", "113", "1113", "13", "3", "", "", "", "W", "11111", "3V", "313", "113",
-        /* 40..4F */ "13V", "13V", "V", "3V", "3V", "3V", "3V", "31", "31", "31", "31", "31", "11111", "3", "3", "3",
-        /* 50..5F */ "133", "3", "3", "", "", "1", "", "3", "3", "3", "3", "11", "13", "133", "1333", "13333",
-        /* 60..6F */ "133333", "1333333", "3", "S", "3", "3", "3", "111", "1", "1", "1", "1", "", "3", "3", "",
-        /* 70..7F */ "", "3", "3", "3", "3V", "3", "3", "3", "", "", "3333", "3333", "3333", "3333", "313", "313",
-        /* 80..8F */ "313", "313", "3", "V", "V", "", "", "11111", "1", "11", "3V", "133", "13", "13", "13", "13",
-        /* 90..9F */ "", "13", "13", "13", "13", "11", "3V", "3V", "13", "13", "13", "1", "13", "3V", "3333", "3333",
-        /* A0..AF */ "", "31131", "3", "3", "1", "", "", "11", "13", "1", "1", "1", "1111", "", "1", "11",
-        /* B0..B8 */ "11", "11", "", "31131", "", "1", "", "", ""
-    };
-    if (op >= 185u) return 0;
-    const char *s = sigs[op];
-    for (size_t i = 0; s[i]; ++i) {
-        if (*pc + 2u > sc->bytecode_size) return 0;
-        if (s[i] == 'S') {
-            *pc += 14u;
-        } else if (s[i] == 'V') {
-            fetch_u16(sc, pc);
-        } else if (s[i] == '1') {
-            uint16_t w = fetch_u16(sc, pc);
-            if (w == 0xFFFFu) fetch_u16(sc, pc);
-        } else if (s[i] == '3') {
-            uint16_t w = fetch_u16(sc, pc);
-            if (w == 0xFFFFu) { fetch_u16(sc, pc); fetch_u16(sc, pc); }
-        } else if (s[i] == 'W') {
-            uint16_t w = fetch_u16(sc, pc);
-            if (w == 0xFFFFu) {
-                int32_t cnt = ((int32_t)(int16_t)fetch_u16(sc, pc) << 16) | (int32_t)fetch_u16(sc, pc);
-                for (int32_t c = 0; c < cnt && c < 32; ++c) {
-                    uint16_t tw = fetch_u16(sc, pc);
-                    if (tw == 0xFFFFu) { fetch_u16(sc, pc); fetch_u16(sc, pc); }
-                }
-            }
-        }
-    }
-    return 1;
 }
 
 void bt_ai_world_init(bt_ai_world *w, const bt_aiai_bank *bank) {
@@ -543,6 +544,14 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 wr_actor_field(T, off, -rd_actor_field(T, off));
                 break;
             }
+            case 0x2Fu: {
+                uint32_t fn = (uint32_t)read_arg32(sc, A, &pc);
+                set_var(A, 0u, vm_invoke_engine_cb(w, A, fn, NULL, 0));
+                break;
+            }
+            case 0x30u: wr_actor_field(A, 0x114u, read_arg32(sc, A, &pc)); break;
+            case 0x31u: wr_actor_field(A, 0x118u, read_arg32(sc, A, &pc)); break;
+            case 0x32u: wr_actor_field(A, 0x110u, 0); break;
             case 0x33u:
             case 0x3Au:
                 F->sleep_frames = 0;
@@ -571,6 +580,11 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 wr_actor_field(T, off, rd_actor_field(T, off) + val);
                 break;
             }
+            case 0x37u: {
+                uint32_t fn = (uint32_t)read_arg32(sc, A, &pc);
+                wr_actor_field(A, 0x10Cu, vm_invoke_engine_cb(w, A, fn, NULL, 0));
+                break;
+            }
             case 0x38u: T->flags |= 0x10u; break;
             case 0x39u: T->flags &= ~0x10u; break;
             case 0x3Bu: {
@@ -582,6 +596,15 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                     if (k == sel) chosen = t;
                 }
                 if (chosen >= 0x48u && chosen < sc->bytecode_size) pc = chosen;
+                break;
+            }
+            case 0x3Cu: {
+                uint32_t aid = (uint32_t)read_arg16(sc, A, &pc);
+                uint32_t sub = (uint32_t)read_arg16(sc, A, &pc);
+                int32_t sx = read_arg16(sc, A, &pc) << 16;
+                int32_t sy = read_arg16(sc, A, &pc) << 16;
+                int32_t sz = read_arg16(sc, A, &pc) << 16;
+                (void)vm_spawn_child(w, aidx, aid, sub, sx, sy, sz);
                 break;
             }
             case 0x3Du:
@@ -599,12 +622,30 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 if (R) wr_actor_field(R, off, val);
                 break;
             }
+            case 0x3Fu: {
+                int32_t val  = read_arg16(sc, A, &pc);
+                uint32_t off = (uint32_t)read_arg16(sc, A, &pc);
+                int32_t base = read_arg32(sc, A, &pc);
+                if (base >= 0 && base < BT_AI_EXT_COUNT * 4) {
+                    wr_actor_field(T, (uint32_t)base + off, val);
+                }
+                break;
+            }
             case 0x40u: {
                 int32_t slot = read_arg16(sc, A, &pc);
                 uint32_t off = (uint32_t)read_arg32(sc, A, &pc);
                 uint16_t dst_v = fetch_u16(sc, &pc);
                 bt_ai_actor *R = resolve_target_actor(w, A, fidx, slot);
                 set_var(A, dst_v, R ? rd_actor_field(R, off) : 0);
+                break;
+            }
+            case 0x41u: {
+                int32_t idx  = read_arg16(sc, A, &pc);
+                int32_t base = read_arg32(sc, A, &pc);
+                uint16_t dst_v = fetch_u16(sc, &pc);
+                int32_t val = (base >= 0 && base + idx >= 0 && base + idx < 0x200)
+                              ? rd_actor_field(A, (uint32_t)(base + idx)) : 0;
+                set_var(A, dst_v, (int32_t)(int16_t)(val >> 16));
                 break;
             }
             case 0x42u: {
@@ -649,6 +690,16 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 else                  w->cond_flag = ((uint32_t)a0 > (uint32_t)a1) ? 1u : 0u;
                 break;
             }
+            case 0x4Cu:
+            case 0x87u: {
+                uint32_t aid = (uint32_t)read_arg16(sc, A, &pc);
+                uint32_t sub = (uint32_t)read_arg16(sc, A, &pc);
+                int32_t ox = read_arg16(sc, A, &pc) * ((A->flags & 1u) ? -65536 : 65536);
+                int32_t oy = read_arg16(sc, A, &pc) * ((A->flags & 2u) ? -65536 : 65536);
+                int32_t oz = read_arg16(sc, A, &pc) * ((A->flags & 4u) ? -65536 : 65536);
+                (void)vm_spawn_child(w, aidx, aid, sub, A->x + ox, A->y + oy, A->z + oz);
+                break;
+            }
             case 0x4Du: wr_actor_field(T, 0x138u, read_arg32(sc, A, &pc)); break;
             case 0x4Eu: wr_actor_field(T, 0x164u, read_arg32(sc, A, &pc)); break; /* gravity */
             case 0x4Fu: wr_actor_field(T, 0x0E8u, read_arg32(sc, A, &pc)); break;
@@ -684,9 +735,50 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
             case 0x57u: wr_actor_field(T, 0x1B4u, read_arg32(sc, A, &pc)); break;
             case 0x58u: wr_actor_field(T, 0x1B8u, read_arg32(sc, A, &pc)); break;
             case 0x59u: wr_actor_field(T, 0x1BCu, read_arg32(sc, A, &pc)); break;
+            case 0x5Au: wr_actor_field(A, 0xECu, vm_invoke_engine_cb(w, A, (uint32_t)read_arg32(sc, A, &pc), NULL, 0)); break;
+            case 0x5Bu: {
+                uint32_t mod = (uint32_t)read_arg16(sc, A, &pc);
+                int32_t tgt  = read_arg16(sc, A, &pc);
+                if (mod == 0u) mod = 1u;
+                int32_t cur = (int32_t)(w->frame_tick % mod);
+                if (cur != tgt) {
+                    F->sleep_frames = (cur < tgt) ? (tgt - cur) : ((int32_t)mod - cur + tgt);
+                    if (F->sleep_frames < 1) F->sleep_frames = 1;
+                    yield = 1;
+                }
+                break;
+            }
+            case 0x5Cu: case 0x5Du: case 0x5Eu: case 0x5Fu: case 0x60u: case 0x61u: {
+                uint32_t fn = (uint32_t)read_arg16(sc, A, &pc);
+                int nargs = (int)(op - 0x5Bu);
+                int32_t args[6] = {0};
+                for (int k = 0; k < nargs; ++k) args[k] = read_arg32(sc, A, &pc);
+                set_var(A, 0u, vm_invoke_engine_cb(w, A, fn, args, nargs));
+                break;
+            }
+            case 0x62u: w->global_step = read_arg32(sc, A, &pc); break;
+            case 0x63u:
+                if (pc + 14u <= sc->bytecode_size) pc += 14u;
+                else yield = 1;
+                break;
             case 0x64u: w->scratch_vec[3] = read_arg32(sc, A, &pc); break;
             case 0x65u: w->scratch_vec[4] = read_arg32(sc, A, &pc); break;
             case 0x66u: w->scratch_vec[5] = read_arg32(sc, A, &pc); break;
+            case 0x67u: {
+                int32_t a0 = read_arg16(sc, A, &pc);
+                int32_t a1 = read_arg16(sc, A, &pc);
+                int32_t a2 = read_arg16(sc, A, &pc);
+                wr_actor_field(T, 0x1C4u, a0);
+                wr_actor_field(T, 0x1CAu, a1);
+                wr_actor_field(T, 0x1CCu, a2);
+                wr_actor_field(T, 0x1C6u, a0);
+                wr_actor_field(T, 0x1C8u, 1);
+                break;
+            }
+            case 0x68u: set_var(A, 0u, w->shared_a[(uint32_t)read_arg16(sc, A, &pc) & 63u]); break;
+            case 0x69u: set_var(A, 0u, w->shared_b[(uint32_t)read_arg16(sc, A, &pc) & 63u]); break;
+            case 0x6Au: w->shared_a[(uint32_t)read_arg16(sc, A, &pc) & 63u] = get_var(A, 0u); break;
+            case 0x6Bu: w->shared_b[(uint32_t)read_arg16(sc, A, &pc) & 63u] = get_var(A, 0u); break;
             case 0x6Cu: {
                 const bt_ai_actor *H = (w->hero_idx >= 0 && w->hero_idx < w->actor_count)
                                        ? &w->actors[w->hero_idx] : NULL;
@@ -703,9 +795,18 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 }
                 break;
             }
+            case 0x6Eu: w->cam_target = read_arg32(sc, A, &pc); break;
+            case 0x6Fu: w->cam_lock = 1u; break;
+            case 0x70u: w->cam_lock = 0u; break;
             case 0x71u: w->scratch_vec[0] = read_arg32(sc, A, &pc); break;
             case 0x72u: w->scratch_vec[1] = read_arg32(sc, A, &pc); break;
             case 0x73u: w->scratch_vec[2] = read_arg32(sc, A, &pc); break;
+            case 0x74u: {
+                int32_t val = read_arg32(sc, A, &pc);
+                uint16_t dst_v = fetch_u16(sc, &pc);
+                set_var(A, dst_v, (int32_t)A->fibers[0].pc_off + val);
+                break;
+            }
             case 0x75u: w->scratch_cam[0] = read_arg32(sc, A, &pc); break;
             case 0x76u: w->scratch_cam[1] = read_arg32(sc, A, &pc); break;
             case 0x77u: w->scratch_cam[2] = read_arg32(sc, A, &pc); break;
@@ -752,6 +853,13 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 if (take && dst >= 0x48u && dst < sc->bytecode_size) pc = dst;
                 break;
             }
+            case 0x82u: {
+                int32_t sp = read_arg32(sc, A, &pc);
+                if (sp > 25) sp = 25;
+                if (sp < 1)  sp = 1;
+                w->cam_speed = sp;
+                break;
+            }
             case 0x83u: {
                 uint16_t vidx = fetch_u16(sc, &pc);
                 set_var(A, vidx, (int32_t)(int16_t)(get_var(A, vidx) >> 16));
@@ -769,6 +877,22 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 A->fibers[1].pc_off = 0u;
                 A->fibers[1].sleep_frames = 0;
                 break;
+            case 0x88u:
+                T->sub_type = (uint32_t)read_arg16(sc, A, &pc);
+                break;
+            case 0x89u: {
+                uint32_t aid = (uint32_t)read_arg16(sc, A, &pc);
+                uint32_t sub = (uint32_t)read_arg16(sc, A, &pc);
+                int slot = find_exact_actor_slot(w, aid, sub);
+                if (slot < 0) {
+                    set_var(A, 0u, -1);
+                } else {
+                    set_var(A, 0u, w->actors[slot].x);
+                    set_var(A, 1u, w->actors[slot].y);
+                    set_var(A, 2u, w->actors[slot].z);
+                }
+                break;
+            }
             case 0x8Au: {
                 int32_t v = read_arg32(sc, A, &pc);
                 uint16_t dst_v = fetch_u16(sc, &pc);
@@ -820,16 +944,85 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 set_var(A, dst_v, get_var(A, dst_v) * v);
                 break;
             }
-            case 0x98u: {
-                uint32_t seq = (uint32_t)(uint16_t)read_arg16(sc, A, &pc);
+            case 0x97u: {
+                int32_t div = read_arg32(sc, A, &pc);
+                uint16_t vidx = fetch_u16(sc, &pc);
+                if (div != 0) {
+                    int32_t cur = get_var(A, vidx);
+                    set_var(A, 0u, cur % div);
+                    set_var(A, vidx, cur / div);
+                }
+                break;
+            }
+            case 0x98u:
+            case 0x99u:
+            case 0x9Au:
+            case 0x9Cu: {
+                uint32_t val = (uint32_t)(uint16_t)read_arg16(sc, A, &pc);
                 uint32_t dst = (uint32_t)read_arg32(sc, A, &pc);
-                if ((uint32_t)T->seq_id == seq && dst >= 0x48u && dst < sc->bytecode_size) pc = dst;
+                uint32_t lhs = (op == 0x98u) ? (uint32_t)T->seq_id
+                             : (op == 0x99u) ? w->hero_kind
+                             : (op == 0x9Au) ? w->level_id : w->stage_var;
+                if (lhs == val && dst >= 0x48u && dst < sc->bytecode_size) pc = dst;
                 break;
             }
             case 0x9Bu: {
                 uint16_t seq = (uint16_t)read_arg16(sc, A, &pc);
                 T->seq_id = seq;
                 T->anim_done = 1;
+                break;
+            }
+            case 0x9Eu:
+            case 0x9Fu: {
+                int32_t p0    = read_arg32(sc, A, &pc);
+                int32_t p1    = read_arg32(sc, A, &pc);
+                int32_t p2    = read_arg32(sc, A, &pc);
+                int32_t speed = read_arg32(sc, A, &pc);
+                if (speed == 0) speed = 1;
+                int32_t dx = (op == 0x9Eu) ? (p0 - (T->x >> 16)) : p0;
+                int32_t dy = (op == 0x9Eu) ? (p1 - (T->y >> 16)) : p1;
+                int32_t dz = (op == 0x9Eu) ? (p2 - (T->z >> 16)) : p2;
+                uint64_t sq = (uint64_t)((int64_t)dx * dx + (int64_t)dy * dy + (int64_t)dz * dz);
+                int32_t dist = vm_isqrt_i64(sq);
+                int32_t dur = (dist > 0) ? (((dist << 8) + speed - 1) / speed) : 1;
+                if (dur < 1) dur = 1;
+                int32_t vx = (int32_t)(((int64_t)dx << 16) / dur);
+                int32_t vy = (int32_t)(((int64_t)dy << 16) / dur);
+                int32_t vz = (int32_t)(((int64_t)dz << 16) / dur);
+                if (T->flags & 1u) vx = -vx;
+                if (T->flags & 4u) vz = -vz;
+                T->vx = vx;
+                T->vy = vy;
+                T->vz = vz;
+                wr_actor_field(T, 0x160u, dur);
+                break;
+            }
+            case 0xA0u: {
+                const bt_ai_actor *H = (w->hero_idx >= 0 && w->hero_idx < w->actor_count)
+                                       ? &w->actors[w->hero_idx] : A;
+                if ((H->flags & 0x10u) == 0u) w->cond_flag = 1u;
+                break;
+            }
+            case 0xA1u:
+            case 0xB3u: {
+                int32_t sfx = read_arg32(sc, A, &pc);
+                (void)read_arg16(sc, A, &pc);
+                (void)read_arg16(sc, A, &pc);
+                (void)read_arg32(sc, A, &pc);
+                (void)read_arg16(sc, A, &pc);
+                if (op == 0xA1u && sfx > 0) queue_sfx(w, sfx);
+                break;
+            }
+            case 0xA2u: {
+                int32_t n = read_arg32(sc, A, &pc);
+                (void)n;
+                memcpy(A->saved_vars, A->vars, sizeof(A->vars));
+                break;
+            }
+            case 0xA3u: {
+                int32_t n = read_arg32(sc, A, &pc);
+                (void)n;
+                memcpy(A->vars, A->saved_vars, sizeof(A->vars));
                 break;
             }
             case 0xA4u:
@@ -845,6 +1038,60 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 set_var(A, 2u, H->z);
                 break;
             }
+            case 0xA6u:
+                break;
+            case 0xA7u: {
+                int32_t val = read_arg16(sc, A, &pc);
+                uint32_t off = (uint32_t)read_arg16(sc, A, &pc);
+                wr_actor_field(T, off, val & 0xFF);
+                break;
+            }
+            case 0xA8u: {
+                uint32_t off = (uint32_t)(uint16_t)read_arg16(sc, A, &pc);
+                int32_t val  = read_arg32(sc, A, &pc);
+                w->global_regs[(off >> 2) & 31u] = val;
+                break;
+            }
+            case 0xA9u: {
+                uint32_t off = (uint32_t)(uint16_t)read_arg16(sc, A, &pc);
+                set_var(A, 0u, w->global_regs[(off >> 2) & 31u]);
+                break;
+            }
+            case 0xAAu:
+                w->stage_mode_flag = (uint32_t)read_arg16(sc, A, &pc);
+                break;
+            case 0xACu: {
+                uint16_t p0 = (uint16_t)read_arg16(sc, A, &pc);
+                uint16_t lo = (uint16_t)read_arg16(sc, A, &pc);
+                uint16_t hi = (uint16_t)read_arg16(sc, A, &pc);
+                uint16_t p3 = (uint16_t)read_arg16(sc, A, &pc);
+                wr_actor_field(T, 0x1D8u, (int32_t)p3);
+                wr_actor_field(T, 0x1D0u, (int32_t)p0);
+                wr_actor_field(T, 0x1D4u, (int32_t)lo);
+                wr_actor_field(T, 0x1D6u, (int32_t)hi);
+                int32_t chosen = -1;
+                if (lo != 0u) {
+                    if (lo == hi) chosen = (int32_t)lo;
+                    else {
+                        uint32_t span = (uint32_t)((hi >= lo) ? (hi - lo + 1u) : 1u);
+                        chosen = (int32_t)lo + (int32_t)(vm_rng_next(w) % span);
+                    }
+                }
+                wr_actor_field(T, 0x1D2u, chosen);
+                break;
+            }
+            case 0xADu:
+                set_var(A, 0u, ((T->flags & 0x10u) == 0u) ? 1 : 0);
+                break;
+            case 0xAEu:
+                w->cam_mode = (uint32_t)read_arg16(sc, A, &pc);
+                break;
+            case 0xB2u:
+            case 0xB7u:
+                break;
+            case 0xB8u:
+                set_var(A, 0u, ((T->flags & 0x10u) == 0u) ? 2 : 0);
+                break;
             case 0xB5u: wr_actor_field(T, 0x1DAu, (int32_t)(uint16_t)read_arg16(sc, A, &pc)); break;
             case 0xB6u: wr_actor_field(T, 0x1D2u, 0); break;
             case 0xABu: {
@@ -862,10 +1109,8 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 set_var(A, 0u, (int32_t)T->seq_id);
                 break;
             default:
-                if (!skip_unimplemented_op(sc, op, &pc)) {
-                    F->sleep_frames = 0;
-                    yield = 1;
-                }
+                F->sleep_frames = 0;
+                yield = 1;
                 break;
         }
         F->pc_off = pc;

@@ -227,20 +227,23 @@ static void decode_tm1_frame(bt_duck_avi *avi, const uint8_t *data, uint32_t siz
             cb_pred = clamp_int(cb_pred + cbd, 16, 240);
             cr_pred = clamp_int(cr_pred + crd, 16, 240);
             int y2  = clamp_int(y_pred  + yd1, 16, 240);
+            int is_delta = ((hdr[1] & 1u) != 0u) && (avi->frames_decoded > 0u);
 
             for (unsigned py = 0; py < bh && by + py < h; ++py) {
                 for (unsigned px = 0; px < bw && bx + px < w; ++px) {
                     int yy = (px * 2u < bw) ? y_pred : y2;
                     int cb = cb_pred - 128;
                     int cr = cr_pred - 128;
+                    /* BT.601-ish YCbCr→RGB with saturated 8-bit channels */
                     int r = clamp_int(yy + ((cr * 359) >> 8), 0, 255);
                     int g = clamp_int(yy - ((cb * 88 + cr * 183) >> 8), 0, 255);
                     int b = clamp_int(yy + ((cb * 454) >> 8), 0, 255);
                     uint8_t *dst = avi->frame_rgb + ((size_t)(by + py) * w + (bx + px)) * 3u;
-                    if ((hdr[1] & 1u) != 0 && avi->frames_decoded > 0) {
-                        dst[0] = (uint8_t)((dst[0] + r) >> 1);
-                        dst[1] = (uint8_t)((dst[1] + g) >> 1);
-                        dst[2] = (uint8_t)((dst[2] + b) >> 1);
+                    if (is_delta) {
+                        /* Interframe: temporal blend with prior RGB, clamped */
+                        dst[0] = (uint8_t)clamp_int(((int)dst[0] + r) >> 1, 0, 255);
+                        dst[1] = (uint8_t)clamp_int(((int)dst[1] + g) >> 1, 0, 255);
+                        dst[2] = (uint8_t)clamp_int(((int)dst[2] + b) >> 1, 0, 255);
                     } else {
                         dst[0] = (uint8_t)r;
                         dst[1] = (uint8_t)g;
@@ -248,6 +251,8 @@ static void decode_tm1_frame(bt_duck_avi *avi, const uint8_t *data, uint32_t siz
                     }
                 }
             }
+            /* Carry second Y predictor into the next block on this row */
+            y_pred = y2;
         }
     }
 }
@@ -360,6 +365,11 @@ int bt_duck_avi_open_tables(bt_duck_avi *avi, const uint8_t *blob, size_t blob_s
         return -1;
     }
 
+    /* Sanitize A/V sync fields after hdrl parse (INTRO2/BUG-family AVIs @ 15 fps / 44.1 kHz) */
+    if (avi->us_per_frame == 0u) avi->us_per_frame = 66667u;
+    if (avi->pcm_rate == 0u) avi->pcm_rate = 44100u;
+    if (avi->pcm_channels == 0u) avi->pcm_channels = 2u;
+
     avi->rgba = (uint8_t *)calloc(BT_FB_W * BT_FB_H, 4u);
     avi->frame_rgb_size = (size_t)avi->width * avi->height * 3u;
     avi->frame_rgb = (uint8_t *)calloc(avi->frame_rgb_size, 1u);
@@ -369,19 +379,23 @@ int bt_duck_avi_open_tables(bt_duck_avi *avi, const uint8_t *blob, size_t blob_s
     }
 
     if (avi->audio_tag == 0x0062u && total_audio_bytes > 0) {
+        /* DK3 expands to ~4/3 stereo frames/byte; 2x bytes is a safe upper bound */
         size_t est_frames = total_audio_bytes * 2u;
+        if (est_frames < 1024u) est_frames = 1024u;
         avi->pcm = (int16_t *)malloc(est_frames * 2u * sizeof(int16_t));
         if (avi->pcm) {
             size_t total_frames = 0;
             for (unsigned i = 0; i < avi->frame_count; ++i) {
                 if (avi->frames[i].audio_data && avi->frames[i].audio_size >= 16u) {
                     size_t avail = est_frames - total_frames;
+                    if (avail < 2u) break;
                     size_t got = bt_dk3_decode_packet(avi->frames[i].audio_data,
                                                       avi->frames[i].audio_size,
                                                       avi->pcm + total_frames * 2u, avail);
                     total_frames += got;
                 }
             }
+            /* pcm_samples = interleaved int16 count (L+R), stereo pairs = total_frames */
             avi->pcm_samples = total_frames * 2u;
         }
     }
