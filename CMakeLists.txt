@@ -64,6 +64,7 @@ foreach(t
     test_level_catalog
     test_save_config
     test_upscale
+    test_host_input
     test_audio_mixer
     test_3dd_aiai
     test_game_state

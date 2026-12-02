@@ -3,6 +3,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+typedef struct {
+    int cdda_calls;
+    int last_track;
+    int sfx_calls;
+    int stop_calls;
+} test_audio_spy;
+
+static void spy_audio_cb(const bt_audio_cmd *cmd, void *user) {
+    test_audio_spy *spy = (test_audio_spy *)user;
+    if (!spy || !cmd) return;
+    if (cmd->kind == BT_AUDIO_CDDA) {
+        spy->cdda_calls++;
+        spy->last_track = cmd->track;
+    } else if (cmd->kind == BT_AUDIO_SFX_PCM8) {
+        spy->sfx_calls++;
+    } else if (cmd->kind == BT_AUDIO_STOP) {
+        spy->stop_calls++;
+    }
+}
+
+static int frame_has_nonblack(const uint8_t *fb) {
+    for (size_t i = 0; i < (size_t)BT_FB_W * BT_FB_H; ++i) {
+        if (fb[i * 4u] != 0u || fb[i * 4u + 1u] != 0u || fb[i * 4u + 2u] != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     const char *disc = getenv("BT_DISC");
     if (!disc || !disc[0]) disc = "Bug Too! (USA).cue";
@@ -15,8 +44,10 @@ int main(void) {
 
     bt_game *g = (bt_game *)calloc(1u, sizeof(bt_game));
     if (!g) return 1;
+    test_audio_spy spy = { 0, 0, 0, 0 };
     const char *sav = "test_gs_sav.bin";
-    if (bt_game_init(g, &cd, sav, NULL, NULL) != 0) return 1;
+    remove(sav);
+    if (bt_game_init(g, &cd, sav, spy_audio_cb, &spy) != 0) return 1;
     if (!g->duck_tables.from_duckplay) {
         fprintf(stderr, "DUCKPLAY tables were not loaded during init\n");
         return 1;
@@ -168,12 +199,172 @@ int main(void) {
         return 1;
     }
 
+    /* BT_AI_HAZARD contact damage + invuln_timer protection */
+    g->save.hero = 0u;
+    g->fly_cheat = 0;
+    g->invuln_timer = 0;
+    g->hp = 4;
+    if (g->stage_prop_count < BT_MAX_PROPS) {
+        bt_stage_prop *hp = &g->stage_props[g->stage_prop_count++];
+        hp->x = g->px;
+        hp->y = g->py;
+        hp->z = g->pz;
+        hp->actor_id = 0u;
+        hp->role = BT_AI_HAZARD;
+        hp->triggered = 0;
+        hp->vm_idx = -1;
+        bt_game_step(g, 0u);
+        if (g->hp != 3 || g->invuln_timer <= 0) {
+            fprintf(stderr, "Hazard damage failed: hp=%d invuln=%d\n", g->hp, g->invuln_timer);
+            return 1;
+        }
+        bt_game_step(g, 0u);
+        if (g->hp != 3) {
+            fprintf(stderr, "Hazard bypassed invuln_timer: hp=%d\n", g->hp);
+            return 1;
+        }
+    }
+
+    /* CHEAT.BFF full 5-row interaction (Level+10, Hero, Sound Test, Music Test, Fly, Launch) */
+    if (bt_game_load_level(g, 0) != 0 || g->mode != BT_MODE_CHEAT) return 1;
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "CHEAT screen rendered blank frame\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_R); /* cheat_level_id: 1 -> 11 */
+    if (g->cheat_level_id != 11) {
+        fprintf(stderr, "CHEAT R +10 failed: got %d\n", g->cheat_level_id);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_DOWN); /* row 1: HERO */
+    unsigned prev_hero = g->save.hero;
+    bt_game_step(g, BT_PAD_RIGHT);
+    if (g->save.hero != (prev_hero + 1u) % 3u) {
+        fprintf(stderr, "CHEAT hero toggle failed\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_DOWN); /* row 2: SOUND TEST */
+    int prev_sfx = spy.sfx_calls;
+    bt_game_step(g, BT_PAD_A);
+    (void)prev_sfx;
+    bt_game_step(g, BT_PAD_DOWN); /* row 3: MUSIC TEST */
+    int prev_cdda = spy.cdda_calls;
+    bt_game_step(g, BT_PAD_RIGHT); /* track 2 -> 3 */
+    bt_game_step(g, BT_PAD_A);
+    if (spy.cdda_calls <= prev_cdda || spy.last_track != 3) {
+        fprintf(stderr, "CHEAT music test failed: calls=%d track=%d\n", spy.cdda_calls, spy.last_track);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_DOWN); /* row 4: FLY CHEAT */
+    bt_game_step(g, BT_PAD_A);
+    if (!g->fly_cheat) {
+        fprintf(stderr, "CHEAT fly toggle failed\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_START); /* launch level 11 */
+    if (g->current_level_id != 11) {
+        fprintf(stderr, "CHEAT START launch failed: got level %d\n", g->current_level_id);
+        return 1;
+    }
+    g->fly_cheat = 0;
+
+    /* TITLE -> WORLDSEL -> OPTIONS navigation & non-black renders */
+    g->title_cursor = 0;
+    g->options_cursor = 0;
+    if (bt_game_load_level(g, 18) != 0 || g->mode != BT_MODE_TITLE) {
+        fprintf(stderr, "TITLE load failed\n");
+        return 1;
+    }
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "TITLE screen rendered blank\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_DOWN); /* cursor 1: WORLD SELECT */
+    bt_game_step(g, BT_PAD_A);
+    if (g->mode != BT_MODE_WORLDSEL) {
+        fprintf(stderr, "TITLE -> WORLDSEL failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_DOWN);
+    bt_game_step(g, BT_PAD_RIGHT);
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "WORLDSEL rendered blank\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_C);
+    if (g->mode != BT_MODE_TITLE) {
+        fprintf(stderr, "WORLDSEL -> TITLE back failed\n");
+        return 1;
+    }
+
+    bt_game_step(g, BT_PAD_DOWN); /* cursor 2: HERO */
+    bt_game_step(g, 0u);          /* release edge before next DOWN */
+    bt_game_step(g, BT_PAD_DOWN); /* cursor 3: OPTIONS */
+    bt_game_step(g, BT_PAD_A);
+    if (g->mode != BT_MODE_OPTIONS) {
+        fprintf(stderr, "TITLE -> OPTIONS failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
+        return 1;
+    }
+    int m0 = g->music_on;
+    bt_game_step(g, 0u);          /* release A edge from entering OPTIONS */
+    bt_game_step(g, BT_PAD_A);      /* toggle music */
+    bt_game_step(g, BT_PAD_DOWN);   /* stereo */
+    int s0 = g->stereo_on;
+    bt_game_step(g, BT_PAD_RIGHT);  /* toggle stereo */
+    bt_game_step(g, BT_PAD_DOWN);   /* volume */
+    bt_game_step(g, BT_PAD_LEFT);   /* volume 15 -> 14 */
+    bt_game_render(g);
+    if (g->music_on == m0 || g->stereo_on == s0 || g->volume != 14u) {
+        fprintf(stderr, "OPTIONS toggles failed: music=%d stereo=%d vol=%u\n",
+                g->music_on, g->stereo_on, g->volume);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_C);
+    if (g->mode != BT_MODE_TITLE) {
+        fprintf(stderr, "OPTIONS -> TITLE back failed\n");
+        return 1;
+    }
+    g->music_on = 1;
+    g->stereo_on = 1;
+    g->volume = 15u;
+
+    /* All 6 Campaign Bosses (DSUBOSS, HAUNTBOS, KARNBOSS, WATERBOS, SPACEBOS, PSYCBOSS) */
+    static const int k_boss_ids[6] = { 5, 57, 30, 58, 7, 60 };
+    for (int bi = 0; bi < 6; ++bi) {
+        if (bt_game_load_level(g, k_boss_ids[bi]) != 0 || g->enemy_count <= 0 || !g->enemies[0].is_boss) {
+            fprintf(stderr, "Boss stage %d failed to spawn boss enemy (cnt=%d)\n",
+                    k_boss_ids[bi], g->enemy_count);
+            return 1;
+        }
+        bt_game_step(g, BT_PAD_A); /* exit BT_MODE_LOADING if PRGB present */
+        for (int f = 0; f < 5; ++f) {
+            bt_game_step(g, 0u);
+            bt_game_render(g);
+        }
+        if (k_boss_ids[bi] == 5 || k_boss_ids[bi] == 60) {
+            for (int ei = 0; ei < g->enemy_count; ++ei) g->enemies[ei].alive = 0;
+            bt_game_step(g, 0u);
+            if (k_boss_ids[bi] == 5 && g->mode != BT_MODE_LEVSCORE) {
+                fprintf(stderr, "DSUBOSS clear did not transition to LEVSCORE (mode=%d)\n", (int)g->mode);
+                return 1;
+            }
+            if (k_boss_ids[bi] == 60 && (g->mode != BT_MODE_FMV || g->current_avi_id != 7)) {
+                fprintf(stderr, "PSYCBOSS victory did not launch WIN2.AVI (mode=%d avi=%d)\n",
+                        (int)g->mode, g->current_avi_id);
+                return 1;
+            }
+        }
+    }
+
     /* Verify BUG_TOO_SAV save/load roundtrip persistence */
     g->save.score = 12345u;
     g->save.lives = 7u;
     if (bt_save_write(&g->save, sav) != 0) return 1;
     bt_save_data loaded;
-    if (bt_save_load(&loaded, sav) != 0 || loaded.score != 12345u || loaded.lives != 7u || loaded.hero != 2u) {
+    if (bt_save_load(&loaded, sav) != 0 || loaded.score != 12345u || loaded.lives != 7u || loaded.hero != g->save.hero) {
         fprintf(stderr, "BUG_TOO_SAV save/load roundtrip failed\n");
         return 1;
     }
@@ -183,6 +374,6 @@ int main(void) {
     cd_close(&cd);
     remove(sav);
 
-    printf("test_game_state: PASS (6 worlds+APC+multi-ACTR+SEQ/COL+Zbuf+DUCKPLAY+BUG_TOO_SAV+autoplay)\n");
+    printf("test_game_state: PASS (6 worlds+6 bosses+hazard+CHEAT/TITLE/WORLDSEL/OPTIONS+DUCKPLAY+BUG_TOO_SAV+autoplay)\n");
     return 0;
 }

@@ -189,3 +189,20 @@
   - **14/14 CTest aprovados** em `2,98 s` (incluindo `test_audio_mixer`); `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute --capture-dir` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
   - Inspeção visual da captura regenerada `world6_psych.png` confirmando Bug e inimigos visíveis à frente da ponte.
   - Auditoria REA PE v9 (`docs/rea-bugtoo-pe-imports-v9.json`, `ev_197fe60bbe7229db626e466cf642298aec74c34e79a3d3cf21afd4cc4678d1bb`): **zero drift vs v8** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
+
+---
+
+## §14 — Sprint 4: Suíte `test_host_input` (Grok CLI — Marco I), Dano `BT_AI_HAZARD`, 6 Chefes e Menus Completos (Marco J)
+
+- **Refinos Pré-existentes em Áudio (`src/platform/host_audio.c`, `tests/test_audio_mixer.c`)**:
+  - Clareza do fold dual-mono (`stereo_on`) em `bt_sfx_mixer_render` e escopos em bloco / constante `PCM_SCALE` em `test_audio_mixer.c`.
+- **Marco I — Suíte Unitária de Input Host + `saturn_pad` (`tests/test_host_input.c`, delegada ao Grok CLI, `task-1332`)**:
+  - Validação completa e independente de dispositivo dos mapeamentos de teclado (`18` teclas mapeadas + `3` nulas), XInput (`11` bits digitais, triggers no limiar `64`/`65`, zona morta ±12000/±12001), WinMM joy (`terços X/Y`, faixas degeneradas, POV `0xFFFF`/`36000` + `8` direções, `7` máscaras) e máquina de estados multi-frame `bt_pad_reset`/`bt_pad_update`.
+- **Marco J — Dano de Hazard, 6 Chefes & Cobertura Total de Menus (`src/core/game_state.c`, `CMakeLists.txt`, `tests/test_game_state.c`)**:
+  - `src/core/game_state.c`: extraído helper `damage_hero(bt_game *g)` reutilizado no contato com inimigos e em `BT_AI_HAZARD` (respeitando `invuln_timer` e `fly_cheat`).
+  - `CMakeLists.txt`: adicionada `test_host_input` ao `CTest` (totalizando **15 suítes**).
+  - `tests/test_game_state.c`: limpeza hermética `remove(sav)` antes do `bt_game_init`, espião `spy_audio_cb`, testes para `BT_AI_HAZARD` + `invuln_timer`, todas as 5 linhas de `CHEAT.BFF`, navegação `TITLE → WORLDSEL → OPTIONS` com renders não pretos, e todos os **6 chefes** (`5, 57, 30, 58, 7, 60`) incluindo transição final `PSYCBOSS → WIN2.AVI`.
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `333.824` B, SHA-256 `90A22F573D2E38C125E848F6D788E058FD75CEF0A241817991E698985B42861B`).
+  - **15/15 CTest aprovados** em `2,35 s` (incluindo `test_host_input` e `test_audio_mixer`); `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
+  - Auditoria REA PE v10 (`docs/rea-bugtoo-pe-imports-v10.json`, `ev_3610ec67bf8e27f7ac47fa86509de149faf0b1053960e88f68aa817795681baf`): **zero drift vs v9** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).

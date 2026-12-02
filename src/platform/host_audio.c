@@ -191,10 +191,12 @@ void bt_sfx_mixer_render(bt_sfx_mixer *m, int16_t *dst_stereo, unsigned nframes,
         }
 
         const int16_t out = (int16_t)sfx_clamp_i16(sum);
-        /* Mono PCM8 → dual-mono. stereo_on kept for API parity with host path. */
+        /* Mono PCM8 → dual-mono; stereo_on off keeps L==R fold (same as CD-DA mono). */
         dst_stereo[f * 2u] = out;
         dst_stereo[f * 2u + 1u] = out;
-        (void)stereo_on;
+        if (!stereo_on) {
+            dst_stereo[f * 2u + 1u] = dst_stereo[f * 2u];
+        }
     }
 }
 

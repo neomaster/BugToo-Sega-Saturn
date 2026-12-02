@@ -534,6 +534,24 @@ static uint32_t current_hero_frame(const bt_game *g) {
     return bt_sprite_seq_frame(&g->hero_spr, seq, g->anim_tick);
 }
 
+static int damage_hero(bt_game *g) {
+    if (g->invuln_timer > 0) return 0;
+    g->hp--;
+    g->invuln_timer = 45;
+    g->vy = 6.5f;
+    g->on_ground = 0;
+    play_sfx(g, 4);
+    if (g->hp <= 0) {
+        g->hp = 3;
+        if (g->save.lives > 1u) g->save.lives--;
+        g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
+        g->vx = g->vy = g->vz = 0.0f;
+        g->on_ground = 1;
+        return 1;
+    }
+    return 0;
+}
+
 static void step_playing(bt_game *g) {
     if (g->pad.pressed & BT_PAD_START) {
         g->paused = !g->paused;
@@ -728,6 +746,8 @@ static void step_playing(bt_game *g) {
             } else if (SP->role == BT_AI_GOAL) {
                 complete_current_stage(g);
                 return;
+            } else if (SP->role == BT_AI_HAZARD && !g->fly_cheat) {
+                if (damage_hero(g)) return;
             }
         }
     }
@@ -801,15 +821,7 @@ static void step_playing(bt_game *g) {
                     g->save.score += E->is_boss ? 2500u : 250u;
                 }
             } else if (g->invuln_timer == 0) {
-                g->hp--;
-                g->invuln_timer = 45;
-                if (g->hp <= 0) {
-                    g->hp = 3;
-                    if (g->save.lives > 1u) g->save.lives--;
-                    g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
-                    g->vx = g->vy = g->vz = 0.0f;
-                    return;
-                }
+                if (damage_hero(g)) return;
             }
         }
     }
