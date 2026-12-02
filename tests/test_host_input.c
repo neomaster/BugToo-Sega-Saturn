@@ -1,288 +1,262 @@
 #include "core/saturn_pad.h"
 #include "platform/host_input.h"
-
 #include <stdio.h>
+#include <string.h>
 
 static int fail(const char *msg) {
     fprintf(stderr, "test_host_input: FAIL (%s)\n", msg);
     return 1;
 }
 
-static int expect_eq_u32(const char *label, uint32_t got, uint32_t want) {
+static int expect_u32(uint32_t got, uint32_t want, const char *msg) {
     if (got != want) {
-        fprintf(stderr, "test_host_input: FAIL (%s: got=0x%08X want=0x%08X)\n",
-                label, (unsigned)got, (unsigned)want);
+        fprintf(stderr, "test_host_input: FAIL (%s) got=0x%08X want=0x%08X\n",
+                msg, (unsigned)got, (unsigned)want);
         return 1;
     }
     return 0;
 }
 
+/* ---- 1) Keyboard VK → Saturn button ---- */
 static int test_key_button(void) {
-    static const struct {
+    struct {
         unsigned vk;
         uint32_t want;
-    } cases[] = {
-        { 0x25u, BT_PAD_LEFT },
+    } mapped[] = {
         { 0x26u, BT_PAD_UP },
-        { 0x27u, BT_PAD_RIGHT },
         { 0x28u, BT_PAD_DOWN },
-        { (unsigned)'W', BT_PAD_UP },
-        { (unsigned)'A', BT_PAD_LEFT },
-        { (unsigned)'S', BT_PAD_DOWN },
-        { (unsigned)'D', BT_PAD_RIGHT },
-        { (unsigned)'Z', BT_PAD_A },
-        { (unsigned)'X', BT_PAD_B },
+        { 0x25u, BT_PAD_LEFT },
+        { 0x27u, BT_PAD_RIGHT },
+        { 'W',   BT_PAD_UP },
+        { 'A',   BT_PAD_LEFT },
+        { 'S',   BT_PAD_DOWN },
+        { 'D',   BT_PAD_RIGHT },
+        { 'Z',   BT_PAD_A },
+        { 'X',   BT_PAD_B },
         { 0x20u, BT_PAD_B },
-        { (unsigned)'C', BT_PAD_C },
+        { 'C',   BT_PAD_C },
         { 0x0Du, BT_PAD_START },
-        { (unsigned)'V', BT_PAD_X },
-        { (unsigned)'B', BT_PAD_Y },
-        { (unsigned)'N', BT_PAD_Z },
-        { (unsigned)'Q', BT_PAD_L },
-        { (unsigned)'E', BT_PAD_R },
-        { 0u, 0u },
-        { (unsigned)'P', 0u },
-        { 0x1Bu, 0u },
+        { 'V',   BT_PAD_X },
+        { 'B',   BT_PAD_Y },
+        { 'N',   BT_PAD_Z },
+        { 'Q',   BT_PAD_L },
+        { 'E',   BT_PAD_R }
     };
-    for (unsigned i = 0; i < (unsigned)(sizeof(cases) / sizeof(cases[0])); ++i) {
-        uint32_t got = bt_host_input_key_button(cases[i].vk);
-        if (got != cases[i].want) {
-            fprintf(stderr,
-                    "test_host_input: FAIL (key_button vk=0x%X: got=0x%08X want=0x%08X)\n",
-                    cases[i].vk, (unsigned)got, (unsigned)cases[i].want);
+    for (size_t i = 0; i < sizeof(mapped) / sizeof(mapped[0]); ++i) {
+        const uint32_t got = bt_host_input_key_button(mapped[i].vk);
+        if (got != mapped[i].want) {
+            fprintf(stderr, "test_host_input: FAIL (key vk=0x%02X) got=0x%08X want=0x%08X\n",
+                    mapped[i].vk, (unsigned)got, (unsigned)mapped[i].want);
             return 1;
         }
     }
+
+    if (bt_host_input_key_button(0u) != 0u) return fail("key unmapped 0");
+    if (bt_host_input_key_button('P') != 0u) return fail("key unmapped P");
+    if (bt_host_input_key_button(0x1Bu) != 0u) return fail("key unmapped Esc");
     return 0;
 }
 
+/* ---- 2) XInput digital / triggers / stick ---- */
 static int test_map_xinput(void) {
-    static const struct {
+    struct {
         uint16_t buttons;
         uint32_t want;
-        const char *label;
     } bits[] = {
-        { 0x0001u, BT_PAD_UP, "xinput DPAD_UP" },
-        { 0x0002u, BT_PAD_DOWN, "xinput DPAD_DOWN" },
-        { 0x0004u, BT_PAD_LEFT, "xinput DPAD_LEFT" },
-        { 0x0008u, BT_PAD_RIGHT, "xinput DPAD_RIGHT" },
-        { 0x0010u, BT_PAD_START, "xinput START" },
-        { 0x0100u, BT_PAD_L, "xinput LB" },
-        { 0x0200u, BT_PAD_R, "xinput RB" },
-        { 0x1000u, BT_PAD_B, "xinput A->B" },
-        { 0x2000u, BT_PAD_C, "xinput B->C" },
-        { 0x4000u, BT_PAD_A, "xinput X->A" },
-        { 0x8000u, BT_PAD_Y, "xinput Y" },
+        { 0x0001u, BT_PAD_UP },
+        { 0x0002u, BT_PAD_DOWN },
+        { 0x0004u, BT_PAD_LEFT },
+        { 0x0008u, BT_PAD_RIGHT },
+        { 0x0010u, BT_PAD_START },
+        { 0x0100u, BT_PAD_L },
+        { 0x0200u, BT_PAD_R },
+        { 0x1000u, BT_PAD_B },
+        { 0x2000u, BT_PAD_C },
+        { 0x4000u, BT_PAD_A },
+        { 0x8000u, BT_PAD_Y }
     };
-    for (unsigned i = 0; i < (unsigned)(sizeof(bits) / sizeof(bits[0])); ++i) {
-        uint32_t got = bt_host_input_map_xinput(bits[i].buttons, 0u, 0u, 0, 0);
-        if (expect_eq_u32(bits[i].label, got, bits[i].want) != 0) return 1;
+    for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); ++i) {
+        const uint32_t got = bt_host_input_map_xinput(bits[i].buttons, 0u, 0u, 0, 0);
+        if (expect_u32(got, bits[i].want, "xinput digital bit") != 0) return 1;
     }
 
-    if (expect_eq_u32("xinput lt=64 off",
-                      bt_host_input_map_xinput(0u, 64u, 0u, 0, 0), 0u) != 0)
-        return 1;
-    if (expect_eq_u32("xinput lt=65 L",
-                      bt_host_input_map_xinput(0u, 65u, 0u, 0, 0), BT_PAD_L) != 0)
-        return 1;
-    if (expect_eq_u32("xinput rt=64 off",
-                      bt_host_input_map_xinput(0u, 0u, 64u, 0, 0), 0u) != 0)
-        return 1;
-    if (expect_eq_u32("xinput rt=65 R",
-                      bt_host_input_map_xinput(0u, 0u, 65u, 0, 0), BT_PAD_R) != 0)
-        return 1;
+    /* Triggers: threshold is > 64 (64 off, 65 on). */
+    if (expect_u32(bt_host_input_map_xinput(0u, 64u, 0u, 0, 0), 0u,
+                   "xinput lt==64 off") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 65u, 0u, 0, 0), BT_PAD_L,
+                   "xinput lt==65 on") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 64u, 0, 0), 0u,
+                   "xinput rt==64 off") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 65u, 0, 0), BT_PAD_R,
+                   "xinput rt==65 on") != 0) return 1;
 
-    if (expect_eq_u32("xinput ly=+12000 dead",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 0, 12000), 0u) != 0)
-        return 1;
-    if (expect_eq_u32("xinput ly=-12000 dead",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 0, -12000), 0u) != 0)
-        return 1;
-    if (expect_eq_u32("xinput lx=+12000 dead",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 12000, 0), 0u) != 0)
-        return 1;
-    if (expect_eq_u32("xinput lx=-12000 dead",
-                      bt_host_input_map_xinput(0u, 0u, 0u, -12000, 0), 0u) != 0)
-        return 1;
+    /* Stick deadzone ±12000; ±12001 engages. */
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 12000, 0), 0u,
+                   "xinput lx=+12000 dead") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, -12000, 0), 0u,
+                   "xinput lx=-12000 dead") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 0, 12000), 0u,
+                   "xinput ly=+12000 dead") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 0, -12000), 0u,
+                   "xinput ly=-12000 dead") != 0) return 1;
 
-    if (expect_eq_u32("xinput ly=+12001 UP",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 0, 12001), BT_PAD_UP) != 0)
-        return 1;
-    if (expect_eq_u32("xinput ly=-12001 DOWN",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 0, -12001), BT_PAD_DOWN) != 0)
-        return 1;
-    if (expect_eq_u32("xinput lx=+12001 RIGHT",
-                      bt_host_input_map_xinput(0u, 0u, 0u, 12001, 0), BT_PAD_RIGHT) != 0)
-        return 1;
-    if (expect_eq_u32("xinput lx=-12001 LEFT",
-                      bt_host_input_map_xinput(0u, 0u, 0u, -12001, 0), BT_PAD_LEFT) != 0)
-        return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 12001, 0), BT_PAD_RIGHT,
+                   "xinput lx=+12001 RIGHT") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, -12001, 0), BT_PAD_LEFT,
+                   "xinput lx=-12001 LEFT") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 0, 12001), BT_PAD_UP,
+                   "xinput ly=+12001 UP") != 0) return 1;
+    if (expect_u32(bt_host_input_map_xinput(0u, 0u, 0u, 0, -12001), BT_PAD_DOWN,
+                   "xinput ly=-12001 DOWN") != 0) return 1;
 
+    /* Combined smoke (matches test_upscale). */
+    if (expect_u32(bt_host_input_map_xinput(0x1010u, 0u, 0u, 20000, 0),
+                   BT_PAD_START | BT_PAD_B | BT_PAD_RIGHT,
+                   "xinput combo START|B|RIGHT") != 0) return 1;
     return 0;
 }
 
+/* ---- 3) WinMM axes / POV / buttons ---- */
 static int test_map_winmm(void) {
-    const uint32_t xmin = 0u;
-    const uint32_t xmax = 65535u;
-    const uint32_t ymin = 0u;
-    const uint32_t ymax = 65535u;
-    const uint32_t xspan = xmax - xmin;
-    const uint32_t yspan = ymax - ymin;
-    const uint32_t x_left = xmin + xspan / 3u - 1u;
-    const uint32_t x_center = xmin + xspan / 2u;
-    const uint32_t x_right = xmax - xspan / 3u + 1u;
-    const uint32_t y_up = ymin + yspan / 3u - 1u;
-    const uint32_t y_center = ymin + yspan / 2u;
-    const uint32_t y_down = ymax - yspan / 3u + 1u;
+    const uint32_t xmin = 0u, xmax = 65535u, ymin = 0u, ymax = 65535u;
+    const uint32_t span = xmax - xmin; /* 65535 */
+    const uint32_t x_lo = xmin + span / 3u;
+    const uint32_t x_hi = xmax - span / 3u;
+    const uint32_t y_lo = ymin + span / 3u;
+    const uint32_t y_hi = ymax - span / 3u;
+    const uint32_t mid = 32768u;
 
-    if (expect_eq_u32("winmm axis X left third",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_left, xmin, xmax,
-                                              y_center, ymin, ymax),
-                      BT_PAD_LEFT) != 0)
-        return 1;
-    if (expect_eq_u32("winmm axis X center dead",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_center, xmin, xmax,
-                                              y_center, ymin, ymax),
-                      0u) != 0)
-        return 1;
-    if (expect_eq_u32("winmm axis X right third",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_right, xmin, xmax,
-                                              y_center, ymin, ymax),
-                      BT_PAD_RIGHT) != 0)
-        return 1;
-    if (expect_eq_u32("winmm axis Y up third",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_center, xmin, xmax,
-                                              y_up, ymin, ymax),
-                      BT_PAD_UP) != 0)
-        return 1;
-    if (expect_eq_u32("winmm axis Y down third",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_center, xmin, xmax,
-                                              y_down, ymin, ymax),
-                      BT_PAD_DOWN) != 0)
-        return 1;
+    /* Left / right thirds on X. */
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, x_lo - 1u, xmin, xmax, mid, ymin, ymax),
+                   BT_PAD_LEFT, "winmm X left third") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, mid, xmin, xmax, mid, ymin, ymax),
+                   0u, "winmm X center dead") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, x_hi + 1u, xmin, xmax, mid, ymin, ymax),
+                   BT_PAD_RIGHT, "winmm X right third") != 0) return 1;
 
-    if (expect_eq_u32("winmm degenerate X range",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, 0u, 100u, 100u,
-                                              y_center, ymin, ymax),
-                      0u) != 0)
-        return 1;
-    if (expect_eq_u32("winmm degenerate Y range",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_center, xmin, xmax,
-                                              0u, 200u, 100u),
-                      0u) != 0)
-        return 1;
-    if (expect_eq_u32("winmm degenerate both ranges",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, 50u, 10u, 5u,
-                                              50u, 10u, 5u),
-                      0u) != 0)
-        return 1;
+    /* Up / down thirds on Y (Y decreases toward top in typical WinMM). */
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, mid, xmin, xmax, y_lo - 1u, ymin, ymax),
+                   BT_PAD_UP, "winmm Y up third") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, mid, xmin, xmax, mid, ymin, ymax),
+                   0u, "winmm Y center dead") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, mid, xmin, xmax, y_hi + 1u, ymin, ymax),
+                   BT_PAD_DOWN, "winmm Y down third") != 0) return 1;
 
-    if (expect_eq_u32("winmm POV centered FFFF",
-                      bt_host_input_map_winmm(0u, 0xFFFFu, x_center, xmin, xmax,
-                                              y_center, ymin, ymax),
-                      0u) != 0)
-        return 1;
-    if (expect_eq_u32("winmm POV centered 36000",
-                      bt_host_input_map_winmm(0u, 36000u, x_center, xmin, xmax,
-                                              y_center, ymin, ymax),
-                      0u) != 0)
-        return 1;
+    /* Degenerate ranges: no crash, no axis bits. */
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, 0u, 100u, 100u, 0u, 100u, 100u),
+                   0u, "winmm degenerate equal") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, 50u, 200u, 100u, 50u, 200u, 100u),
+                   0u, "winmm degenerate inverted") != 0) return 1;
 
-    static const struct {
+    /* POV centered / invalid → no hat bits. */
+    if (expect_u32(bt_host_input_map_winmm(0u, 0xFFFFu, mid, xmin, xmax, mid, ymin, ymax),
+                   0u, "winmm POV centered FFFF") != 0) return 1;
+    if (expect_u32(bt_host_input_map_winmm(0u, 36000u, mid, xmin, xmax, mid, ymin, ymax),
+                   0u, "winmm POV 36000 invalid") != 0) return 1;
+
+    /* 4 cardinals + 4 diagonals. */
+    struct {
         uint32_t pov;
         uint32_t want;
-        const char *label;
-    } povs[] = {
-        { 0u, BT_PAD_UP, "winmm POV N" },
-        { 9000u, BT_PAD_RIGHT, "winmm POV E" },
-        { 18000u, BT_PAD_DOWN, "winmm POV S" },
-        { 27000u, BT_PAD_LEFT, "winmm POV W" },
-        { 4500u, BT_PAD_UP | BT_PAD_RIGHT, "winmm POV NE" },
-        { 13500u, BT_PAD_RIGHT | BT_PAD_DOWN, "winmm POV SE" },
-        { 22500u, BT_PAD_DOWN | BT_PAD_LEFT, "winmm POV SW" },
-        { 31500u, BT_PAD_LEFT | BT_PAD_UP, "winmm POV NW" },
+    } hats[] = {
+        { 0u,     BT_PAD_UP },
+        { 9000u,  BT_PAD_RIGHT },
+        { 18000u, BT_PAD_DOWN },
+        { 27000u, BT_PAD_LEFT },
+        { 4500u,  BT_PAD_UP | BT_PAD_RIGHT },
+        { 13500u, BT_PAD_RIGHT | BT_PAD_DOWN },
+        { 22500u, BT_PAD_DOWN | BT_PAD_LEFT },
+        { 31500u, BT_PAD_LEFT | BT_PAD_UP }
     };
-    for (unsigned i = 0; i < (unsigned)(sizeof(povs) / sizeof(povs[0])); ++i) {
-        uint32_t got = bt_host_input_map_winmm(0u, povs[i].pov, x_center, xmin, xmax,
-                                               y_center, ymin, ymax);
-        if (expect_eq_u32(povs[i].label, got, povs[i].want) != 0) return 1;
+    for (size_t i = 0; i < sizeof(hats) / sizeof(hats[0]); ++i) {
+        const uint32_t got = bt_host_input_map_winmm(0u, hats[i].pov, mid, xmin, xmax, mid, ymin, ymax);
+        if (expect_u32(got, hats[i].want, "winmm POV direction") != 0) {
+            fprintf(stderr, "  (pov=%u)\n", (unsigned)hats[i].pov);
+            return 1;
+        }
     }
 
-    static const struct {
+    /* 7 button masks. */
+    struct {
         uint32_t buttons;
         uint32_t want;
-        const char *label;
     } btns[] = {
-        { 0x01u, BT_PAD_A, "winmm btn A" },
-        { 0x02u, BT_PAD_B, "winmm btn B" },
-        { 0x04u, BT_PAD_C, "winmm btn C" },
-        { 0x08u, BT_PAD_X, "winmm btn X" },
-        { 0x10u, BT_PAD_L, "winmm btn L" },
-        { 0x20u, BT_PAD_R, "winmm btn R" },
-        { 0x80u, BT_PAD_START, "winmm btn START" },
+        { 0x01u, BT_PAD_A },
+        { 0x02u, BT_PAD_B },
+        { 0x04u, BT_PAD_C },
+        { 0x08u, BT_PAD_X },
+        { 0x10u, BT_PAD_L },
+        { 0x20u, BT_PAD_R },
+        { 0x80u, BT_PAD_START }
     };
-    for (unsigned i = 0; i < (unsigned)(sizeof(btns) / sizeof(btns[0])); ++i) {
-        uint32_t got = bt_host_input_map_winmm(btns[i].buttons, 0xFFFFu, x_center,
-                                               xmin, xmax, y_center, ymin, ymax);
-        if (expect_eq_u32(btns[i].label, got, btns[i].want) != 0) return 1;
+    for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); ++i) {
+        const uint32_t got = bt_host_input_map_winmm(btns[i].buttons, 0xFFFFu,
+                                                     mid, xmin, xmax, mid, ymin, ymax);
+        if (expect_u32(got, btns[i].want, "winmm button mask") != 0) return 1;
     }
 
+    /* Combo smoke (matches test_upscale). */
+    if (expect_u32(bt_host_input_map_winmm(0x83u, 0u, mid, xmin, xmax, mid, ymin, ymax),
+                   BT_PAD_UP | BT_PAD_A | BT_PAD_B | BT_PAD_START,
+                   "winmm combo 0x83 + POV 0") != 0) return 1;
     return 0;
 }
 
-static int test_pad_state_machine(void) {
+/* ---- 4) bt_pad_reset / bt_pad_update edge machine ---- */
+static int test_pad_edges(void) {
     bt_saturn_pad pad;
-
+    memset(&pad, 0xA5, sizeof(pad));
     bt_pad_reset(&pad);
-    if (pad.held != 0u || pad.prev != 0u || pad.pressed != 0u || pad.released != 0u)
-        return fail("pad_reset did not zero all fields");
+    if (pad.held != 0u || pad.prev != 0u || pad.pressed != 0u || pad.released != 0u) {
+        return fail("pad_reset not zero");
+    }
 
+    /* Frame 1: press A+B → held=A|B, pressed=A|B, released=0. */
+    bt_pad_update(&pad, BT_PAD_A | BT_PAD_B);
+    if (expect_u32(pad.held, BT_PAD_A | BT_PAD_B, "pad held A|B") != 0) return 1;
+    if (expect_u32(pad.prev, 0u, "pad prev after first") != 0) return 1;
+    if (expect_u32(pad.pressed, BT_PAD_A | BT_PAD_B, "pad pressed rising A|B") != 0) return 1;
+    if (expect_u32(pad.released, 0u, "pad released none") != 0) return 1;
+
+    /* Frame 2: hold same → pressed=0 (no rising edge). */
+    bt_pad_update(&pad, BT_PAD_A | BT_PAD_B);
+    if (expect_u32(pad.held, BT_PAD_A | BT_PAD_B, "pad held steady") != 0) return 1;
+    if (expect_u32(pad.prev, BT_PAD_A | BT_PAD_B, "pad prev steady") != 0) return 1;
+    if (expect_u32(pad.pressed, 0u, "pad pressed none while held") != 0) return 1;
+    if (expect_u32(pad.released, 0u, "pad released none while held") != 0) return 1;
+
+    /* Frame 3: release B only → pressed=0, released=B, held=A. */
     bt_pad_update(&pad, BT_PAD_A);
-    if (expect_eq_u32("frame1 held", pad.held, BT_PAD_A) != 0) return 1;
-    if (expect_eq_u32("frame1 prev", pad.prev, 0u) != 0) return 1;
-    if (expect_eq_u32("frame1 pressed", pad.pressed, BT_PAD_A) != 0) return 1;
-    if (expect_eq_u32("frame1 released", pad.released, 0u) != 0) return 1;
+    if (expect_u32(pad.held, BT_PAD_A, "pad held A after partial release") != 0) return 1;
+    if (expect_u32(pad.prev, BT_PAD_A | BT_PAD_B, "pad prev before partial") != 0) return 1;
+    if (expect_u32(pad.pressed, 0u, "pad pressed none on release") != 0) return 1;
+    if (expect_u32(pad.released, BT_PAD_B, "pad released B only") != 0) return 1;
 
-    bt_pad_update(&pad, BT_PAD_A);
-    if (expect_eq_u32("frame2 held", pad.held, BT_PAD_A) != 0) return 1;
-    if (expect_eq_u32("frame2 prev", pad.prev, BT_PAD_A) != 0) return 1;
-    if (expect_eq_u32("frame2 pressed (no rising)", pad.pressed, 0u) != 0) return 1;
-    if (expect_eq_u32("frame2 released", pad.released, 0u) != 0) return 1;
+    /* Frame 4: press C while A held → pressed=C only. */
+    bt_pad_update(&pad, BT_PAD_A | BT_PAD_C);
+    if (expect_u32(pad.held, BT_PAD_A | BT_PAD_C, "pad held A|C") != 0) return 1;
+    if (expect_u32(pad.pressed, BT_PAD_C, "pad pressed C rising") != 0) return 1;
+    if (expect_u32(pad.released, 0u, "pad released none with C") != 0) return 1;
 
-    bt_pad_update(&pad, BT_PAD_A | BT_PAD_B | BT_PAD_START);
-    if (expect_eq_u32("frame3 held multi", pad.held, BT_PAD_A | BT_PAD_B | BT_PAD_START) != 0)
-        return 1;
-    if (expect_eq_u32("frame3 prev", pad.prev, BT_PAD_A) != 0) return 1;
-    if (expect_eq_u32("frame3 pressed rising B|START", pad.pressed, BT_PAD_B | BT_PAD_START) != 0)
-        return 1;
-    if (expect_eq_u32("frame3 released", pad.released, 0u) != 0) return 1;
-
-    bt_pad_update(&pad, BT_PAD_A | BT_PAD_START);
-    if (expect_eq_u32("frame4 held partial", pad.held, BT_PAD_A | BT_PAD_START) != 0)
-        return 1;
-    if (expect_eq_u32("frame4 prev", pad.prev, BT_PAD_A | BT_PAD_B | BT_PAD_START) != 0)
-        return 1;
-    if (expect_eq_u32("frame4 pressed", pad.pressed, 0u) != 0) return 1;
-    if (expect_eq_u32("frame4 released B only", pad.released, BT_PAD_B) != 0) return 1;
-
+    /* Frame 5: release all → released=A|C. */
     bt_pad_update(&pad, 0u);
-    if (expect_eq_u32("frame5 held clear", pad.held, 0u) != 0) return 1;
-    if (expect_eq_u32("frame5 prev", pad.prev, BT_PAD_A | BT_PAD_START) != 0) return 1;
-    if (expect_eq_u32("frame5 pressed", pad.pressed, 0u) != 0) return 1;
-    if (expect_eq_u32("frame5 released A|START", pad.released, BT_PAD_A | BT_PAD_START) != 0)
-        return 1;
+    if (expect_u32(pad.held, 0u, "pad held empty") != 0) return 1;
+    if (expect_u32(pad.pressed, 0u, "pad pressed none on full release") != 0) return 1;
+    if (expect_u32(pad.released, BT_PAD_A | BT_PAD_C, "pad released A|C") != 0) return 1;
 
-    pad.held = 0xFFFFFFFFu;
-    pad.prev = 0xEEEEEEEEu;
-    pad.pressed = 0xDDDDDDDDu;
-    pad.released = 0xCCCCCCCCu;
+    /* Reset clears again. */
+    pad.held = 1u;
+    pad.prev = 2u;
+    pad.pressed = 3u;
+    pad.released = 4u;
     bt_pad_reset(&pad);
-    if (pad.held != 0u || pad.prev != 0u || pad.pressed != 0u || pad.released != 0u)
-        return fail("pad_reset after dirty state did not zero all fields");
+    if (pad.held != 0u || pad.prev != 0u || pad.pressed != 0u || pad.released != 0u) {
+        return fail("pad_reset second clear");
+    }
 
+    /* NULL-safe. */
     bt_pad_reset(NULL);
-    bt_pad_update(NULL, BT_PAD_A);
-
+    bt_pad_update(NULL, BT_PAD_START);
     return 0;
 }
 
@@ -290,8 +264,9 @@ int main(void) {
     if (test_key_button() != 0) return 1;
     if (test_map_xinput() != 0) return 1;
     if (test_map_winmm() != 0) return 1;
-    if (test_pad_state_machine() != 0) return 1;
+    if (test_pad_edges() != 0) return 1;
 
-    printf("test_host_input: PASS (key_button + xinput + winmm + pad edges)\n");
+    printf("test_host_input: PASS (key maps, xinput bits/triggers/stick, "
+           "winmm axes/POV/buttons, pad edge machine)\n");
     return 0;
 }
