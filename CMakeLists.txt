@@ -43,7 +43,11 @@ else()
     target_link_libraries(btcore PUBLIC m)
 endif()
 
-add_executable(bugtoo src/tools/bugtoo.c)
+if (WIN32)
+    add_executable(bugtoo src/tools/bugtoo.c src/platform/bugtoo.rc)
+else()
+    add_executable(bugtoo src/tools/bugtoo.c)
+endif()
 target_link_libraries(bugtoo PRIVATE btcore)
 
 add_executable(btverify src/tools/btverify.c)

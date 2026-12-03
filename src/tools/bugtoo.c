@@ -432,6 +432,7 @@ int main(int argc, char **argv) {
     cls.lpfnWndProc = bt_wndproc;
     cls.hInstance = GetModuleHandleA(NULL);
     cls.lpszClassName = "BugTooPortWindow";
+    cls.hIcon = LoadIconA(cls.hInstance, MAKEINTRESOURCEA(101));
     cls.hCursor = LoadCursorA(NULL, IDC_ARROW);
     RegisterClassA(&cls);
 
