@@ -1082,7 +1082,12 @@ static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
 
 static void render_stage_background(bt_game *g) {
     if (g->back.layer_count > 0) {
-        int sx = (g->mode == BT_MODE_PLAYING) ? (int)(g->px * 0.25f) : (int)(g->total_frames / 3u);
+        int sx = 0;
+        if (g->mode == BT_MODE_PLAYING) {
+            sx = (int)(g->px * 0.25f);
+        } else if (g->mode != BT_MODE_TITLE && g->mode != BT_MODE_LEGALS) {
+            sx = (int)(g->total_frames / 3u);
+        }
         bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, 0);
     } else {
         fill_gradient(g->fb, 20, 32, 72, 10, 16, 36);
@@ -1139,14 +1144,15 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_TITLE) {
-        const bt_sprite_pack *logo = (g->actr_count > 1) ? &g->actr_bank[1] :
-                                     (g->actr_count > 0 ? &g->actr_bank[0] : NULL);
+        int hero_slot = 1 + (int)(g->save.hero % 3u);
+        const bt_sprite_pack *logo = (g->actr_count > hero_slot) ? &g->actr_bank[hero_slot] :
+                                     ((g->actr_count > 1) ? &g->actr_bank[1] :
+                                      (g->actr_count > 0 ? &g->actr_bank[0] : NULL));
         if (logo && logo->valid) {
             uint32_t f = bt_sprite_seq_frame(logo, 0u, g->total_frames);
-            bt_sprite_blit(logo, f, g->fb, BT_FB_W, BT_FB_H, 160, 96, 0.9f, 0);
+            bt_sprite_blit(logo, f, g->fb, BT_FB_W, BT_FB_H, 56, 198, 0.72f, 0);
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 52, 92, 216, 118, 8, 12, 24, 205);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 106, 98, "BUG TOO! PC PORT", 255, 220, 60);
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 102, 134, 192, 88, 8, 12, 24, 178);
 
         char hero_row[48];
         snprintf(hero_row, sizeof(hero_row), "HERO: %s", k_heroes[g->save.hero % 3u]);
@@ -1160,16 +1166,16 @@ void bt_game_render(bt_game *g) {
             "END CREDITS"
         };
         for (int i = 0; i < 7; ++i) {
-            int y = 114 + i * 13;
+            int y = 140 + i * 11;
             int sel = (i == g->title_cursor);
             if (sel) {
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 60, y - 2, 200, 11, 40, 120, 220, 190);
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, y, ">", 255, 255, 80);
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 108, y - 2, 180, 10, 40, 120, 220, 195);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 112, y, ">", 255, 255, 80);
             }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 74, y, items[i],
-                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, items[i],
+                                sel ? 255 : 215, sel ? 255 : 225, sel ? 120 : 235);
         }
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 24, 224, "ARROWS/PAD MOVE  ENTER/Z OK  F5 UPSCALE", 180, 220, 255);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 24, 228, "ARROWS/PAD MOVE  ENTER/Z OK  F5 UPSCALE", 180, 220, 255);
         return;
     }
 

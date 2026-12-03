@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/bugtoo-logo.svg" alt="Bug Too! — Native Windows x64 Port" width="600" />
+</p>
+
 <h1 align="center">Bug Too! — Sega Saturn (Native Windows x64 Port)</h1>
 
 <p align="center">
