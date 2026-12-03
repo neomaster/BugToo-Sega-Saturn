@@ -224,3 +224,18 @@
   - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `336.384` B, SHA-256 `E6E90987A3795E9D305226B130D239485C66F779DD6D17D89647687D366760D3`).
   - **15/15 CTest aprovados** em `3,91 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
   - Auditoria REA PE v11 (`docs/rea-bugtoo-pe-imports-v11.json`, `ev_09e754c3998554c6fe8d337e9f4652dc8a12f560e0c0a3fc5140b4dc7e039cff`): **zero drift vs v10** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
+
+---
+
+## §16 — Sprint 6 (`/goal`): Paleta `.3DD` Por Quad, Varredura Exaustiva dos 70 `.BFF`s + 10 `.AVI`s e Encerramento da Campanha
+
+- **Paleta Por Quad em Modelos `.3DD` (`src/core/bmap.h`, `src/core/bmap.c`, `src/core/model_3dd.c`)**:
+  - Adicionada `bt_bmap_draw_quad_bm_z(...)` passando `bm->palette`/`bm->pal_count` para `bmap_draw_quad_pal_z`, garantindo que `bt_model_3dd_render_z` respeite `q->flags & 0x7F` e color-key `0` sobre a paleta CRAM do estágio.
+- **Varredura Exaustiva em `tests/test_game_state.c`**:
+  - **70/70** estágios presentes na tabela de `0.BIN` (`0..72`, exceto `21=E3LEVEL.BFF` ausente do disco e `46/72` overlays AVI) carregados, avançados e renderizados com pixels válidos;
+  - **10/10** arquivos `.AVI` (`0..9`) iniciados com vídeo não-preto e emissão confirmada de `BT_AUDIO_AVI_PCM16`;
+  - Pouso físico em plataforma `.3DD` (`props_3dd[0]` em `DESERT1.BFF`) e encerramento completo `PSYCBOSS → WIN2.AVI → CREDITS.BFF → BT_MODE_COMPLETE → BT_MODE_TITLE`, com verificação de todos os tipos de áudio (`CDDA`, `SFX`, `AVI_PCM16`, `STOP`) via `spy_audio_cb`.
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `336.384` B, SHA-256 `E9E891818B042B035BD157DFE6C9C1AABF9262161F6E80F910250196E3B90A8D`).
+  - **15/15 CTest aprovados** em `3,27 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
+  - Auditoria REA PE v12 (`docs/rea-bugtoo-pe-imports-v12.json`, `ev_d7ce6afe9ddb4816c4e4680af12e7b7f9fb409983bcb7f0b2e9126b133a5711a`): **zero drift vs v11** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).

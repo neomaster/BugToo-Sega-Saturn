@@ -126,11 +126,8 @@ void bt_model_3dd_render_z(const bt_model_3dd *m, const bt_bmap *bm, const bt_bm
                            float wx, float wy, float wz,
                            uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
     if (!m || !m->valid || !cam || !fb_rgba) return;
-    const bt_bmap_tex *textures = (bm && bm->valid) ? bm->textures : NULL;
-    uint32_t tex_count = (bm && bm->valid) ? bm->tex_count : 0u;
     for (uint32_t i = 0; i < m->quad_count; ++i) {
-        bt_bmap_draw_quad_z(m->verts, m->vert_count, &m->quads[i],
-                            textures, tex_count, cam,
-                            wx, wy, wz, fb_rgba, zbuf, fb_w, fb_h);
+        bt_bmap_draw_quad_bm_z(m->verts, m->vert_count, &m->quads[i],
+                               bm, cam, wx, wy, wz, fb_rgba, zbuf, fb_w, fb_h);
     }
 }

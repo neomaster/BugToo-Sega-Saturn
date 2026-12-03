@@ -609,6 +609,19 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
                          cam, ox, oy, oz, fb_rgba, zbuf, fb_w, fb_h);
 }
 
+void bt_bmap_draw_quad_bm_z(const bt_bmap_vert *verts, uint32_t vert_count,
+                            const bt_bmap_quad *q, const bt_bmap *bm,
+                            const bt_bmap_camera *cam,
+                            float ox, float oy, float oz,
+                            uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
+    const bt_bmap_tex *textures = (bm && bm->valid) ? bm->textures : NULL;
+    uint32_t tex_count = (bm && bm->valid) ? bm->tex_count : 0u;
+    const uint8_t (*palette)[4] = (bm && bm->valid && bm->pal_count > 0u) ? bm->palette : NULL;
+    uint32_t pal_count = (bm && bm->valid) ? bm->pal_count : 0u;
+    bmap_draw_quad_pal_z(verts, vert_count, q, textures, tex_count, palette, pal_count,
+                         cam, ox, oy, oz, fb_rgba, zbuf, fb_w, fb_h);
+}
+
 void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
                       uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h) {
     if (!bm || !bm->valid || !cam || !fb_rgba) return;

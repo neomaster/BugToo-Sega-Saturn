@@ -94,6 +94,13 @@ void bt_bmap_draw_quad_z(const bt_bmap_vert *verts, uint32_t vert_count,
                          float ox, float oy, float oz,
                          uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h);
 
+/* Rasterize a single 3D quad using both textures and per-quad palette banks from bm. */
+void bt_bmap_draw_quad_bm_z(const bt_bmap_vert *verts, uint32_t vert_count,
+                            const bt_bmap_quad *q, const bt_bmap *bm,
+                            const bt_bmap_camera *cam,
+                            float ox, float oy, float oz,
+                            uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h);
+
 void bt_bmap_render_z(const bt_bmap *bm, const bt_bmap_camera *cam,
                       uint8_t *fb_rgba, float *zbuf, unsigned fb_w, unsigned fb_h);
 

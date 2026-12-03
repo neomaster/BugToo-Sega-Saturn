@@ -7,6 +7,7 @@ typedef struct {
     int cdda_calls;
     int last_track;
     int sfx_calls;
+    int avi_pcm16_calls;
     int stop_calls;
 } test_audio_spy;
 
@@ -18,6 +19,8 @@ static void spy_audio_cb(const bt_audio_cmd *cmd, void *user) {
         spy->last_track = cmd->track;
     } else if (cmd->kind == BT_AUDIO_SFX_PCM8) {
         spy->sfx_calls++;
+    } else if (cmd->kind == BT_AUDIO_AVI_PCM16) {
+        spy->avi_pcm16_calls++;
     } else if (cmd->kind == BT_AUDIO_STOP) {
         spy->stop_calls++;
     }
@@ -44,7 +47,7 @@ int main(void) {
 
     bt_game *g = (bt_game *)calloc(1u, sizeof(bt_game));
     if (!g) return 1;
-    test_audio_spy spy = { 0, 0, 0, 0 };
+    test_audio_spy spy = { 0, 0, 0, 0, 0 };
     const char *sav = "test_gs_sav.bin";
     remove(sav);
     if (bt_game_init(g, &cd, sav, spy_audio_cb, &spy) != 0) return 1;
@@ -426,6 +429,96 @@ int main(void) {
         }
     }
 
+    /* .3DD platform collision & landing check on DESERT1 */
+    if (bt_game_load_level(g, 1) != 0 || g->prop_3dd_count <= 0) return 1;
+    bt_game_step(g, BT_PAD_A);
+    {
+        const bt_prop_3dd *P = &g->props_3dd[0];
+        const bt_model_3dd *M = &g->model_bank[P->model_idx];
+        float top_y = P->y + (float)M->max_y;
+        g->px = P->x;
+        g->pz = P->z;
+        g->py = top_y + 12.0f;
+        g->vy = 0.0f;
+        g->on_ground = 0;
+        for (int f = 0; f < 10; ++f) {
+            bt_game_step(g, 0u);
+            if (g->on_ground) break;
+        }
+        if (!g->on_ground || g->py < top_y - 1.0f) {
+            fprintf(stderr, ".3DD platform landing failed: on_ground=%d py=%.1f top_y=%.1f\n",
+                    g->on_ground, g->py, top_y);
+            return 1;
+        }
+    }
+
+    /* Full Campaign Ending: PSYCBOSS -> WIN2.AVI -> CREDITS -> COMPLETE -> TITLE */
+    if (bt_game_load_level(g, 60) != 0) return 1;
+    bt_game_step(g, BT_PAD_A);
+    for (int ei = 0; ei < g->enemy_count; ++ei) g->enemies[ei].alive = 0;
+    bt_game_step(g, 0u);
+    if (g->mode != BT_MODE_FMV || g->current_avi_id != 7) {
+        fprintf(stderr, "Campaign end did not start WIN2.AVI\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START); /* skip WIN2.AVI -> CREDITS.BFF (71) */
+    if (g->mode != BT_MODE_SLIDE || g->current_level_id != 71) {
+        fprintf(stderr, "WIN2.AVI did not transition to CREDITS (mode=%d lvl=%d)\n",
+                (int)g->mode, g->current_level_id);
+        return 1;
+    }
+    g->autoplay = 1;
+    for (int f = 0; f < 64 && g->mode == BT_MODE_SLIDE; ++f) {
+        bt_game_step(g, 0u);
+    }
+    g->autoplay = 0;
+    if (g->mode != BT_MODE_COMPLETE) {
+        fprintf(stderr, "CREDITS did not reach BT_MODE_COMPLETE (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START);
+    if (g->mode != BT_MODE_TITLE) {
+        fprintf(stderr, "COMPLETE -> TITLE failed (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+
+    /* Exhaustive check of all 10 .AVI cutscenes (0..9) + AVI PCM16 audio emission */
+    for (int aid = 0; aid < BT_AVI_COUNT; ++aid) {
+        int prev_pcm16 = spy.avi_pcm16_calls;
+        if (bt_game_start_avi(g, aid, BT_MODE_TITLE, 18) != 0 ||
+            g->mode != BT_MODE_FMV || g->avi.width == 0u || g->avi.height == 0u) {
+            fprintf(stderr, "AVI %d failed to start\n", aid);
+            return 1;
+        }
+        for (int f = 0; f < 4; ++f) {
+            bt_game_step(g, 0u);
+            bt_game_render(g);
+        }
+        if (!frame_has_nonblack(g->fb) || spy.avi_pcm16_calls <= prev_pcm16) {
+            fprintf(stderr, "AVI %d missing video or PCM16 audio (pcm16=%d)\n", aid, spy.avi_pcm16_calls);
+            return 1;
+        }
+    }
+
+    /* Exhaustive check of all 70 present non-overlay levels in 0.BIN level table (0..72 except 21/46/72) */
+    for (int lid = 0; lid < BT_LEVEL_COUNT; ++lid) {
+        const bt_level_entry *le = bt_level_get(lid);
+        if (!le || le->kind == BT_KIND_AVI_OVL || lid == 21) continue; /* 21=E3LEVEL.BFF unused/absent on disc */
+        if (bt_game_load_level(g, lid) != 0) {
+            fprintf(stderr, "Level %d (%s) failed to load\n", lid, le->bff_name);
+            return 1;
+        }
+        bt_game_step(g, 0u);
+        bt_game_render(g);
+        if (!frame_has_nonblack(g->fb)) {
+            fprintf(stderr, "Level %d (%s) rendered blank\n", lid, le->bff_name);
+            return 1;
+        }
+    }
+
     /* Verify BUG_TOO_SAV save/load roundtrip persistence */
     g->save.score = 12345u;
     g->save.lives = 7u;
@@ -437,10 +530,15 @@ int main(void) {
     }
 
     bt_game_shutdown(g);
+    if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {
+        fprintf(stderr, "Audio spy missing expected events: cdda=%d sfx=%d avi=%d stop=%d\n",
+                spy.cdda_calls, spy.sfx_calls, spy.avi_pcm16_calls, spy.stop_calls);
+        return 1;
+    }
     free(g);
     cd_close(&cd);
     remove(sav);
 
-    printf("test_game_state: PASS (6 worlds+6 bosses+hazard+CHEAT/TITLE/WORLDSEL/OPTIONS+DUCKPLAY+BUG_TOO_SAV+autoplay)\n");
+    printf("test_game_state: PASS (71 levels+10 AVIs+6 worlds+6 bosses+3DD+hazard+Continue/GameOver+menus+audio+BUG_TOO_SAV)\n");
     return 0;
 }
