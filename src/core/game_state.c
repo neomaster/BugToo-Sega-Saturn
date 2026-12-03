@@ -406,6 +406,11 @@ int bt_game_load_level(bt_game *g, int level_id) {
         g->mode = BT_MODE_SLIDE;
     } else if (level_id == 68 || level_id == 69) {
         g->mode = BT_MODE_LEVSCORE;
+    } else if (level_id == 55) {
+        g->continue_cursor = 0;
+        g->mode = BT_MODE_CONTINUE;
+    } else if (level_id == 56) {
+        g->mode = BT_MODE_GAMEOVER;
     } else {
         populate_stage_entities(g, lev);
         g->mode = g->prgb.valid ? BT_MODE_LOADING : BT_MODE_PLAYING;
@@ -463,6 +468,7 @@ int bt_game_init(bt_game *g, cdimage *cd, const char *save_path, bt_audio_cb aud
     g->show_hud = 1;
     g->cheat_level_id = 1;
     g->cheat_music_id = 2;
+    g->continue_level_id = 1;
 
     bt_duck_tables_defaults(&g->duck_tables);
     size_t dp_sz = 0;
@@ -542,8 +548,13 @@ static int damage_hero(bt_game *g) {
     g->on_ground = 0;
     play_sfx(g, 4);
     if (g->hp <= 0) {
+        if (g->save.lives > 0u) g->save.lives--;
+        if (g->save.lives == 0u) {
+            g->continue_level_id = g->current_level_id;
+            bt_game_load_level(g, 55);
+            return 1;
+        }
         g->hp = 3;
-        if (g->save.lives > 1u) g->save.lives--;
         g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
         g->vx = g->vy = g->vz = 0.0f;
         g->on_ground = 1;
@@ -1028,6 +1039,31 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
                 bt_game_load_level(g, 18);
             }
             break;
+
+        case BT_MODE_CONTINUE:
+            if (g->pad.pressed & (BT_PAD_UP | BT_PAD_DOWN | BT_PAD_LEFT | BT_PAD_RIGHT)) {
+                g->continue_cursor ^= 1;
+            }
+            if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
+                if (g->continue_cursor == 0) {
+                    g->save.lives = 3u;
+                    g->hp = 3;
+                    bt_game_load_level(g, g->continue_level_id > 0 ? g->continue_level_id : 1);
+                } else {
+                    bt_game_load_level(g, 56);
+                }
+            } else if (g->pad.pressed & BT_PAD_C) {
+                bt_game_load_level(g, 56);
+            }
+            break;
+
+        case BT_MODE_GAMEOVER:
+            if (g->mode_timer > (g->autoplay ? 18u : 180u) ||
+                (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
+                bt_save_defaults(&g->save);
+                bt_game_load_level(g, 18);
+            }
+            break;
     }
 }
 
@@ -1216,6 +1252,38 @@ void bt_game_render(bt_game *g) {
         snprintf(buf, sizeof(buf), "FINAL SCORE: %u   COINS: %u", g->save.score, g->save.coins);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 104, buf, 140, 255, 190);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 138, "PRESS START TO RETURN TO TITLE", 220, 230, 255);
+        return;
+    }
+
+    if (g->mode == BT_MODE_CONTINUE) {
+        if (g->actr_count > 0 && g->actr_bank[0].valid) {
+            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
+            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 160, 96, 1.0f, 0);
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 86, 224, 96, 8, 12, 26, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 118, 98, "CONTINUE?", 255, 225, 75);
+        static const char *const k_cont[2] = { "YES - RETRY STAGE", "NO  - GAME OVER" };
+        for (int ci = 0; ci < 2; ++ci) {
+            int y = 124 + ci * 20;
+            int sel = (ci == g->continue_cursor);
+            if (sel) {
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 60, y - 3, 200, 15, 38, 118, 215, 195);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 66, y, ">", 255, 255, 80);
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 78, y, k_cont[ci],
+                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
+        }
+        return;
+    }
+
+    if (g->mode == BT_MODE_GAMEOVER) {
+        if (g->actr_count > 0 && g->actr_bank[0].valid) {
+            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
+            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 160, 108, 1.0f, 0);
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 124, 232, 68, 12, 8, 14, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, 138, "GAME OVER", 255, 90, 90);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 68, 164, "PRESS START FOR TITLE SCREEN", 220, 220, 235);
         return;
     }
 

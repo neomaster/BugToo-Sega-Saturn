@@ -359,6 +359,73 @@ int main(void) {
         }
     }
 
+    /* Continue -> Retry -> Game Over -> Title flow via lives depletion */
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    bt_game_step(g, BT_PAD_A);
+    g->save.lives = 1u;
+    g->hp = 1;
+    g->fly_cheat = 0;
+    g->invuln_timer = 0;
+    if (g->stage_prop_count < BT_MAX_PROPS) {
+        bt_stage_prop *hp = &g->stage_props[g->stage_prop_count++];
+        hp->x = g->px; hp->y = g->py; hp->z = g->pz;
+        hp->actor_id = 0u; hp->role = BT_AI_HAZARD; hp->triggered = 0; hp->vm_idx = -1;
+        bt_game_step(g, 0u);
+    } else {
+        g->continue_level_id = 1;
+        if (bt_game_load_level(g, 55) != 0) return 1;
+    }
+    if (g->mode != BT_MODE_CONTINUE) {
+        fprintf(stderr, "Lives=0 did not enter BT_MODE_CONTINUE (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "CONTINUE screen rendered blank\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A); /* YES - RETRY STAGE */
+    if (g->current_level_id != 1 || g->save.lives != 3u) {
+        fprintf(stderr, "CONTINUE retry failed (lvl=%d lives=%u)\n", g->current_level_id, g->save.lives);
+        return 1;
+    }
+    if (bt_game_load_level(g, 55) != 0 || g->mode != BT_MODE_CONTINUE) return 1;
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_DOWN); /* NO - GAME OVER */
+    bt_game_step(g, BT_PAD_A);
+    if (g->mode != BT_MODE_GAMEOVER) {
+        fprintf(stderr, "CONTINUE -> GAMEOVER failed (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "GAMEOVER screen rendered blank\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START);
+    if (g->mode != BT_MODE_TITLE) {
+        fprintf(stderr, "GAMEOVER -> TITLE failed (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+
+    /* World Hubs (40..45) + Bonus/Shooter/Racing stages (31, 53, 54, 62..67) */
+    static const int k_extra_ids[] = { 40, 41, 42, 43, 44, 45, 31, 53, 54, 62, 63, 64, 65, 66, 67 };
+    for (unsigned ei = 0; ei < (unsigned)(sizeof(k_extra_ids) / sizeof(k_extra_ids[0])); ++ei) {
+        if (bt_game_load_level(g, k_extra_ids[ei]) != 0 || !g->bmap.valid) {
+            fprintf(stderr, "Extra stage/hub %d failed to load\n", k_extra_ids[ei]);
+            return 1;
+        }
+        bt_game_step(g, BT_PAD_A);
+        bt_game_step(g, 0u);
+        bt_game_render(g);
+        if (!frame_has_nonblack(g->fb)) {
+            fprintf(stderr, "Extra stage/hub %d rendered blank\n", k_extra_ids[ei]);
+            return 1;
+        }
+    }
+
     /* Verify BUG_TOO_SAV save/load roundtrip persistence */
     g->save.score = 12345u;
     g->save.lives = 7u;

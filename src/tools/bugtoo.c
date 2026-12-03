@@ -356,7 +356,7 @@ int main(int argc, char **argv) {
         bt_save_defaults(&game->save);
         game->current_campaign_idx = 0;
         game->autoplay = 1;
-        int cap_seen[11] = {0};
+        int cap_seen[13] = {0};
         if (capture_dir[0]) {
 #ifdef _WIN32
             _mkdir(capture_dir);
@@ -366,7 +366,7 @@ int main(int argc, char **argv) {
         for (unsigned f = 0; f < max_frames; ++f) {
             bt_game_step(game, 0u);
             bt_game_render(game);
-            if (capture_dir[0] && (int)game->mode < 11 && !cap_seen[(int)game->mode]) {
+            if (capture_dir[0] && (int)game->mode >= 0 && (int)game->mode < 13 && !cap_seen[(int)game->mode]) {
                 cap_seen[(int)game->mode] = 1;
                 char bpath[1152];
                 snprintf(bpath, sizeof(bpath), "%s\\mode_%02d_f%03u.bmp",
@@ -460,8 +460,12 @@ int main(int argc, char **argv) {
         }
         if (wc.quit) break;
 
-        uint32_t pad = bt_host_input_keyboard_buttons();
+        uint32_t pad = bt_host_input_keyboard_buttons() | bt_host_input_joystick_buttons();
         bt_game_step(game, pad);
+        if (!actx.muted) {
+            bt_audio_set_volume(game->volume);
+            bt_audio_set_stereo(game->stereo_on);
+        }
         bt_game_render(game);
         present_window(hwnd, &wc);
 
@@ -476,6 +480,10 @@ int main(int argc, char **argv) {
 
     free(wc.up_rgba);
     free(wc.bgra);
+    cfg.music_on = game->music_on;
+    cfg.stereo_on = game->stereo_on;
+    cfg.volume = game->volume;
+    bt_config_save_ini(&cfg, cfg.config_path);
 #endif
 
     bt_game_shutdown(game);

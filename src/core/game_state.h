@@ -27,7 +27,9 @@ typedef enum {
     BT_MODE_PLAYING  = 7,
     BT_MODE_LEVSCORE = 8,
     BT_MODE_SLIDE    = 9,
-    BT_MODE_COMPLETE = 10
+    BT_MODE_COMPLETE = 10,
+    BT_MODE_CONTINUE = 11,
+    BT_MODE_GAMEOVER = 12
 } bt_game_mode;
 
 typedef enum {
@@ -170,6 +172,8 @@ typedef struct {
     uint32_t anim_tick;
     int paused;
     int pause_cursor;
+    int continue_level_id;
+    int continue_cursor;
     float goal_x, goal_y, goal_z;
     bt_coin coins[BT_MAX_COINS];
     int coin_count;

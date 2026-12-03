@@ -206,3 +206,21 @@
   - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `333.824` B, SHA-256 `90A22F573D2E38C125E848F6D788E058FD75CEF0A241817991E698985B42861B`).
   - **15/15 CTest aprovados** em `2,35 s` (incluindo `test_host_input` e `test_audio_mixer`); `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
   - Auditoria REA PE v10 (`docs/rea-bugtoo-pe-imports-v10.json`, `ev_3610ec67bf8e27f7ac47fa86509de149faf0b1053960e88f68aa817795681baf`): **zero drift vs v9** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
+
+---
+
+## §15 — Sprint 5: Fluxo `CONTINUE`/`GAMEOVER`, Gamepad Ao Vivo, Sync de Áudio/INI e Cobertura de Hubs/Bônus
+
+- **Continue / Game Over (`src/core/game_state.h`, `src/core/game_state.c`)**:
+  - Adicionados modos `BT_MODE_CONTINUE` (`id=55`, `CONTINUE.BFF`) e `BT_MODE_GAMEOVER` (`id=56`, `GAMEOVER.BFF`) com campos `continue_level_id` e `continue_cursor`.
+  - Em `damage_hero`, quando `g->save.lives` chega a `0`, aciona `CONTINUE.BFF` (`YES - RETRY STAGE` restaura 3 vidas e recarrega a fase; `NO - GAME OVER` avança para `GAMEOVER.BFF` e retorna ao `TITLE`).
+- **Loop Win32 Ao Vivo (`src/tools/bugtoo.c`)**:
+  - Conectado `bt_host_input_joystick_buttons()` (XInput + WinMM) ao `pad` do loop principal.
+  - Sincronização ao vivo de `game->volume` e `game->stereo_on` para `host_audio`, persistência em `bugtoo.ini` via `bt_config_save_ini` ao sair e ajuste `cap_seen[13]`.
+- **Testes Integrados (`tests/test_game_state.c`)**:
+  - Validação determinística do ciclo `vidas=0 → BT_MODE_CONTINUE → Retry → BT_MODE_GAMEOVER → BT_MODE_TITLE`.
+  - Carregamento, step e renderização não-preta dos **6 hubs de mundo** (`40..45`), `RACING.BFF` (`31`), `SHOOT1.BFF` (`53`), `SHOOT2.BFF` (`54`) e `BONUS1..6` (`62..67`).
+- **Verificação Pós-Edição Final**:
+  - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `336.384` B, SHA-256 `E6E90987A3795E9D305226B130D239485C66F779DD6D17D89647687D366760D3`).
+  - **15/15 CTest aprovados** em `3,91 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
+  - Auditoria REA PE v11 (`docs/rea-bugtoo-pe-imports-v11.json`, `ev_09e754c3998554c6fe8d337e9f4652dc8a12f560e0c0a3fc5140b4dc7e039cff`): **zero drift vs v10** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
