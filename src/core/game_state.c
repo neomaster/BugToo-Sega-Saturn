@@ -1144,13 +1144,25 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_TITLE) {
-        int hero_slot = 1 + (int)(g->save.hero % 3u);
-        const bt_sprite_pack *logo = (g->actr_count > hero_slot) ? &g->actr_bank[hero_slot] :
-                                     ((g->actr_count > 1) ? &g->actr_bank[1] :
-                                      (g->actr_count > 0 ? &g->actr_bank[0] : NULL));
-        if (logo && logo->valid) {
-            uint32_t f = bt_sprite_seq_frame(logo, 0u, g->total_frames);
-            bt_sprite_blit(logo, f, g->fb, BT_FB_W, BT_FB_H, 56, 198, 0.72f, 0);
+        /* Match Saturn TITLE.BFF layout (verified vs Beetle Saturn f6600):
+         * Maggot Dog on 'B', Bug in director chair on 'u', SuperFly on 'G'. */
+        if (g->actr_count >= 4 && g->actr_bank[1].valid &&
+            g->actr_bank[2].valid && g->actr_bank[3].valid) {
+            unsigned sel_hero = g->save.hero % 3u;
+            static const int k_slots[3] = { 2, 1, 3 }; /* magtitl, bugtitl, suptitl */
+            static const int k_hx[3]    = { 76, 146, 222 };
+            static const int k_hy[3]    = { 80,  78,  84 };
+            for (int hi = 0; hi < 3; ++hi) {
+                const bt_sprite_pack *sp = &g->actr_bank[k_slots[hi]];
+                unsigned h_id = (hi == 0) ? 1u : ((hi == 1) ? 0u : 2u);
+                uint32_t tick = (h_id == sel_hero) ? g->total_frames : 0u;
+                uint32_t f = bt_sprite_seq_frame(sp, 0u, tick);
+                float sc = (h_id == sel_hero) ? 0.92f : 0.78f;
+                bt_sprite_blit(sp, f, g->fb, BT_FB_W, BT_FB_H, k_hx[hi], k_hy[hi], sc, 0);
+            }
+        } else if (g->actr_count > 0 && g->actr_bank[0].valid) {
+            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
+            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 146, 78, 0.85f, 0);
         }
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 102, 134, 192, 88, 8, 12, 24, 178);
 

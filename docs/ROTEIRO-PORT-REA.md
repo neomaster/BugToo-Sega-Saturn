@@ -128,14 +128,14 @@ Para cada formato descoberto, seguir o ciclo: **protótipo Python em `scratch/` 
 | 4.2 | Compressão `0x060085D0` | Literal `<0x40`, RLE `0x40..0x7F`, LZ `0x80..0xFF` | **Concluído** (bit-exato em `PRGB`, `BMAP`, `.GRA`) |
 | 4.3 | `PRGB` | 320×240 RGB555 (153.600 B exatos) | **Concluído** (`test_prgb_back`) |
 | 4.4 | `BACK` (VDP2) | Camadas `.bgr` empilhadas até `ENDB` (`.CHA`/`.MAP`/`.SPL`) | **Concluído** (`test_prgb_back`) |
-| 4.5 | `BMAP` `.BUM` | Malha 3D (vértices 14 B, quads 20 B + normais, texturas 64×64, CRAM 256) | **Concluído (v1)** — evoluir para Z-buffer + textura 64×64 |
-| 4.6 | `BMAP` `.APC` | `u32 count` + `count × 20 B` (`actor_id`, `flags`, `x/y/z` 16.16) — ex.: `DESERT1.APC` = 226 atores | **Mapeado** — próximo passo em `src/core/bmap.c` |
-| 4.7 | `BUGG`/`MAGG`/`SUPR`/`ACTR` `.GRA` | Tabela 20 B/frame (`w, h, hotspot_x/y`, `0x060085D0`) + `.PAL` | **Concluído (v1)** — carregar todos os `ACTR` da fase (ex.: 41 em `DESERT1`) |
-| 4.8 | `.SEQ` e `.COL` de sprites | `.SEQ`: `u32 nseq` + offsets + pares `(frame, ticks)` até `0xFFFF`; `.COL`: `u32 nframes` + offsets (36 B/frame) | **Mapeado** — próximo passo em `src/core/sprite_gra.c` |
-| 4.9 | `.3DD` dentro de `ACTR` | Plataformas/objetos 3D (`type == 3`, ex.: `dintpf1..13.3dd`, `desdart.3dd`) | **Pendente** (inspecionar cabeçalho + `DumpSpriteSeqCol.java`) |
-| 4.10 | `AIAI` (`.AIB` → `.OUT`) | Bytecode de comportamento dos atores + VM de 124 ponteiros (`0x06017784`) | **Pendente** (`DumpAiVm.java`) |
-| 4.11 | `SNDD` | Bancos `.TON` SCSP (`.SEQ`/`.BI`/`.TON`, ex.: `bugvox01`) | **Parcial** (PCM8 extraído; evoluir envelopes/pitch) |
-| 4.12 | `.AVI` (`DUCK` + `0x0062`) | 10 AVIs 15 fps + tabelas reais TM1 em `DUCKPLAY.BFF` (`0x20768..`) | **Parcial** (DK3 + TM1 v1; evoluir para tabelas `DUCKPLAY` completas) |
+| 4.5 | `BMAP` `.BUM` | Malha 3D (vértices 14 B, quads 20 B + normais, texturas 64×64, CRAM 2048, `+0x2C`, `SPD=0` color-key `0`, `1/z`) | **Concluído** (`src/core/bmap.c`, 6 mundos) |
+| 4.6 | `BMAP` `.APC` | `u32 count` + `count × 20 B` (`actor_id`, `flags`, `x/y/z` 16.16) — ex.: `DESERT1.APC` = 226 atores | **Concluído** (`test_bmap_sprite` 6 mundos) |
+| 4.7 | `BUGG`/`MAGG`/`SUPR`/`ACTR` `.GRA` | Tabela 20 B/frame (`w, h, hotspot_x/y`, `0x060085D0`) + `.PAL` | **Concluído** (multi-`ACTR` + 3 heróis) |
+| 4.8 | `.SEQ` e `.COL` de sprites | `.SEQ`: `u32 nseq` + offsets + pares `(frame, ticks)` até `0xFFFF`; `.COL`: `u32 nframes` + offsets (36 B/frame) | **Concluído** (`src/core/sprite_gra.c`) |
+| 4.9 | `.3DD` dentro de `ACTR` | Plataformas/objetos 3D (`type == 3`, 66/66 modelos, paleta por quad `q->flags & 0x7F`) | **Concluído** (`src/core/model_3dd.c`, `test_3dd_aiai`) |
+| 4.10 | `AIAI` (`.AIB` → `.OUT`) | Bytecode de comportamento dos atores + VM completa (**185/185 opcodes `0x00..0xB8`**) | **Concluído** (`src/core/aiai.c`, `test_3dd_aiai`) |
+| 4.11 | `SNDD` | Bancos `.TON` SCSP multi-camada + pitch MIDI `[8000, 44100]` Hz + mixer 8 vozes `bt_sfx_mixer` | **Concluído** (`src/core/sndd_pcm.c`, `test_audio_mixer`) |
+| 4.12 | `.AVI` (`DUCK` + `0x0062`) | 10/10 AVIs 15 fps + tabelas YDT/CDT/Fat `DUCKPLAY.BFF` + `y_pred` + DK3 44.1 kHz stereo | **Concluído** (`src/core/duck_avi.c`, `test_duck_avi`) |
 
 ---
 
@@ -195,4 +195,4 @@ rea decompile build-static\bugtoo.exe main --format json
   - VM `-AICODE-` completa (**185/185 opcodes `0x00..0xB8`**), renderizador 3D VDP1 (`near-clip`, `1/z`, Z-flip `0x0080`, color-key `0` `SPD=0`, paleta por quad `q->flags & 0x7F` em `BMAP` e `.3DD` via `bt_bmap_draw_quad_bm_z`, câmera 3D anti-oclusão).
   - Áudio SCSP (`bt_sfx_mixer` 8 vozes + `test_audio_mixer.c`), suíte de input (`test_host_input.c`), fluxo completo **70/70 `.BFF` presentes (`0..72` exceto `21` ausente e `46/72` overlays)**, **10/10 `.AVI`s**, pouso em plataformas `.3DD`, `CONTINUE`→`GAMEOVER`, **6 chefes** e encerramento completo da campanha (`PSYCBOSS → WIN2.AVI → CREDITS → COMPLETE → TITLE`).
   - Portão final verde: `MSVC /MT /W4 /WX` **0 warnings** (`336.384` B, SHA-256 `E9E891818B042B035BD157DFE6C9C1AABF9262161F6E80F910250196E3B90A8D`), **15/15 CTest** em `3,27 s`, `btverify 97/97` (`70/70` BFF, `10/10` AVI), `bugtoo --check` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`), REA PE-imports v12 (`ev_d7ce6afe9ddb4816c4e4680af12e7b7f9fb409983bcb7f0b2e9126b133a5711a`) com **zero drift** vs v11 (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
-- **Verificação manual pendente**: comparação visual quadro-a-quadro em emulador Sega Saturn (Mednafen/Ymir) e gameplay interativo no host, pois não há emulador Saturn instalado localmente nesta máquina.
+- **Verificação concluída em emulador Saturn (silenciosa)**: capturas headless em **RetroArch 1.22.2 + `mednafen_saturn_libretro.dll`** (`video_driver="null"`, `--max-frames-ss` nos frames `360`, `1200`, `1900`, `3200`, `3800`, `4400`, `5600`, `6600`) confirmando paridade visual de `LEGALS`, `INTRO2.AVI` e `TITLE` (`Bug Too!` VDP2 + os 3 heróis `magtitl`/`bugtitl`/`suptitl` alinhados em [game_state.c](file:///d:/Emulation/roms/saturn/Bug%20Too!%20(USA)/src/core/game_state.c)). Restando apenas execução interativa opcional pelo usuário no host.

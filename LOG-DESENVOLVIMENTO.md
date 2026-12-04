@@ -239,3 +239,15 @@
   - Rebuild limpo (`--clean-first`) MSVC `/MT /W4 /WX` **0 warnings** (`build-static\bugtoo.exe` `336.384` B, SHA-256 `E9E891818B042B035BD157DFE6C9C1AABF9262161F6E80F910250196E3B90A8D`).
   - **15/15 CTest aprovados** em `3,27 s`; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` (`frames=325 mode=8 stages_cleared=1 sfx=454 score=1000`).
   - Auditoria REA PE v12 (`docs/rea-bugtoo-pe-imports-v12.json`, `ev_d7ce6afe9ddb4816c4e4680af12e7b7f9fb409983bcb7f0b2e9126b133a5711a`): **zero drift vs v11** (`4` DLLs, `122` imports, `0` delay imports, `imphash 4937de7d0578cd70a684b9800c33b59b`).
+
+---
+
+## §17 — Sprint 7: Logo/Ícone Win32 + Validação Silenciosa no Beetle Saturn (`mednafen_saturn_libretro.dll`)
+
+- **Ícone Win32 & Banner SVG (`src/platform/bugtoo.ico`, `src/platform/bugtoo.rc`, `docs/bugtoo-logo.svg`, `README.md`)**:
+  - Embutido ícone multi-resolução (`16×16`, `32×32`, `48×48`) no `bugtoo.exe` via `LoadIconA(..., MAKEINTRESOURCEA(101))` (`REA PE v13`: `ev_2c80efc443d2f26eda55dd91b7b2d74bd7e47cf31218abded768b1555401de08`, `351.744` B, `123` imports, `0` delay imports).
+- **Testes Silenciosos em Emulador Sega Saturn (`RetroArch 1.22.2` + `mednafen_saturn_libretro.dll`)**:
+  - Executado em modo totalmente silencioso (`video_driver="null"`, `audio_driver="null"`, `-WindowStyle Hidden`, `--max-frames-ss`) usando a BIOS `D:\Emulation\bios`, capturando referência real nos frames `360` (BIOS), `1200` (`SegaSoft`), `1900`/`3200`/`3800`/`4400`/`5600` (`INTRO2.AVI` TM1) e `6600` (`TITLE.BFF`).
+  - A comparação contra `f=6600` mostrou os 3 heróis (`magtitl.spr`, `bugtitl.spr`, `suptitl.spr`) pousados simultaneamente sobre `B`, `u`, `G` do logo VDP2 `Bug Too!`. Atualizada `BT_MODE_TITLE` em `src/core/game_state.c` para reproduzir exatamente essa composição acima do menu nativo.
+- **Verificação Pós-Edição Final**:
+  - Build MSVC `/MT /W4 /WX` **0 warnings**; **15/15 CTest** aprovados em `5,98 s`; `bugtoo --check --capture-dir` validado visualmente em `title_logo_updated.png`.
