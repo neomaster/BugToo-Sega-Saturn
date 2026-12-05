@@ -172,6 +172,12 @@ static LRESULT CALLBACK bt_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wc) wc->quit = 1;
             PostQuitMessage(0);
             return 0;
+        case WM_INPUT:
+            bt_host_input_process_wm_input((void *)lp);
+            break;
+        case WM_INPUT_DEVICE_CHANGE:
+            bt_host_input_refresh_devices();
+            return 0;
         case WM_KEYDOWN:
             if (!wc) break;
             if (wp == VK_ESCAPE) {
@@ -446,6 +452,7 @@ int main(int argc, char **argv) {
                                 wr.right - wr.left, wr.bottom - wr.top,
                                 NULL, NULL, cls.hInstance, NULL);
     SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)&wc);
+    bt_host_input_init(hwnd);
 
     LARGE_INTEGER freq, t_prev, t_now;
     QueryPerformanceFrequency(&freq);
@@ -479,6 +486,7 @@ int main(int argc, char **argv) {
         QueryPerformanceCounter(&t_prev);
     }
 
+    bt_host_input_shutdown();
     free(wc.up_rgba);
     free(wc.bgra);
     cfg.music_on = game->music_on;

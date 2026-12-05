@@ -260,13 +260,98 @@ static int test_pad_edges(void) {
     return 0;
 }
 
+static int test_map_hid(void) {
+    /* Vendor/product profile selection */
+    if (bt_host_input_hid_profile(0x054Cu, 0x0CE6u) != BT_HID_PROFILE_SONY) {
+        return fail("hid profile DualSense");
+    }
+    if (bt_host_input_hid_profile(0x054Cu, 0x09CCu) != BT_HID_PROFILE_SONY) {
+        return fail("hid profile DualShock4");
+    }
+    if (bt_host_input_hid_profile(0x057Eu, 0x2009u) != BT_HID_PROFILE_NINTENDO) {
+        return fail("hid profile Switch Pro");
+    }
+    if (bt_host_input_hid_profile(0x2DC8u, 0x6001u) != BT_HID_PROFILE_GENERIC) {
+        return fail("hid profile generic 8BitDo");
+    }
+
+    /* Sony DualSense/DS4: Cross (bit 1)->B, Square (bit 0)->A, Circle (bit 2)->C,
+       Triangle (bit 3)->Y, Options (bit 9)->START, Share (bit 8)->Z, L1/R1, L2/R2 */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_SONY, (1u << 1) | (1u << 9),
+                                         8, 0, 7, 128, 0, 255, 128, 0, 255, 0u, 0u),
+                   BT_PAD_B | BT_PAD_START, "sony Cross+Options") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_SONY, (1u << 0) | (1u << 2) | (1u << 3) | (1u << 8),
+                                         8, 0, 7, 128, 0, 255, 128, 0, 255, 200u, 200u),
+                   BT_PAD_A | BT_PAD_C | BT_PAD_Y | BT_PAD_Z | BT_PAD_L | BT_PAD_R,
+                   "sony Square+Circle+Tri+Share+triggers") != 0) return 1;
+
+    /* Nintendo Switch Pro: B(bit 0)->B, A(bit 1)->C, Y(bit 2)->A, X(bit 3)->Y,
+       -(bit 8)->Z, +(bit 9)->START */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_NINTENDO, (1u << 0) | (1u << 2) | (1u << 9),
+                                         8, 0, 7, 32768, 0, 65535, 32768, 0, 65535, 0u, 0u),
+                   BT_PAD_B | BT_PAD_A | BT_PAD_START, "nintendo B+Y+Plus") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_NINTENDO, (1u << 1) | (1u << 3) | (1u << 8),
+                                         8, 0, 7, 32768, 0, 65535, 32768, 0, 65535, 0u, 0u),
+                   BT_PAD_C | BT_PAD_Y | BT_PAD_Z, "nintendo A+X+Minus") != 0) return 1;
+
+    /* Hat switch 0..7 + neutral 8 */
+    static const struct { int32_t hat; uint32_t want; } hats07[] = {
+        { 0, BT_PAD_UP },
+        { 1, BT_PAD_UP | BT_PAD_RIGHT },
+        { 2, BT_PAD_RIGHT },
+        { 3, BT_PAD_DOWN | BT_PAD_RIGHT },
+        { 4, BT_PAD_DOWN },
+        { 5, BT_PAD_DOWN | BT_PAD_LEFT },
+        { 6, BT_PAD_LEFT },
+        { 7, BT_PAD_UP | BT_PAD_LEFT },
+        { 8, 0u },
+        { -1, 0u },
+    };
+    for (size_t i = 0; i < sizeof(hats07) / sizeof(hats07[0]); ++i) {
+        if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                             hats07[i].hat, 0, 7,
+                                             128, 0, 255, 128, 0, 255, 0u, 0u),
+                       hats07[i].want, "hid hat 0..7") != 0) return 1;
+    }
+
+    /* Hat switch 1..8 (1-based) + neutral 0 */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         1, 1, 8, 128, 0, 255, 128, 0, 255, 0u, 0u),
+                   BT_PAD_UP, "hid hat 1..8 up") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         0, 1, 8, 128, 0, 255, 128, 0, 255, 0u, 0u),
+                   0u, "hid hat 1..8 neutral") != 0) return 1;
+
+    /* Axis deadzone on 0..255 and signed -32768..32767 */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         8, 0, 7, 140, 0, 255, 115, 0, 255, 0u, 0u),
+                   0u, "hid axis deadzone 0..255") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         8, 0, 7, 10, 0, 255, 245, 0, 255, 0u, 0u),
+                   BT_PAD_LEFT | BT_PAD_DOWN, "hid axis extremes 0..255") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         8, 0, 7, 25000, -32768, 32767, -25000, -32768, 32767, 0u, 0u),
+                   BT_PAD_RIGHT | BT_PAD_UP, "hid axis signed") != 0) return 1;
+
+    /* Degenerate axis + NULL lifecycle safety */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, 0u,
+                                         0, 0, 0, 0, 100, 100, 0, 100, 100, 0u, 0u),
+                   0u, "hid degenerate") != 0) return 1;
+    bt_host_input_init(NULL);
+    if (bt_host_input_process_wm_input(NULL) != 0) return fail("process_wm_input(NULL)");
+    bt_host_input_refresh_devices();
+    bt_host_input_shutdown();
+    return 0;
+}
+
 int main(void) {
     if (test_key_button() != 0) return 1;
     if (test_map_xinput() != 0) return 1;
     if (test_map_winmm() != 0) return 1;
     if (test_pad_edges() != 0) return 1;
+    if (test_map_hid() != 0) return 1;
 
     printf("test_host_input: PASS (key maps, xinput bits/triggers/stick, "
-           "winmm axes/POV/buttons, pad edge machine)\n");
+           "winmm axes/POV/buttons, hid profiles/hat/axes, pad edge machine)\n");
     return 0;
 }
