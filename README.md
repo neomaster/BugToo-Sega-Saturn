@@ -48,7 +48,7 @@ build-static\btverify.exe --disc "Bug Too! (USA).cue" --manifest "manifest\versi
 
 ### Controls & Hotkeys
 
-- **Movement:** Arrow keys / `WASD` (or XInput / USB HID / Saturn gamepad D-Pad & stick)
+- **Movement:** Arrow keys / `WASD` (or Xbox XInput, Sony DualShock 4 / DualSense, Nintendo Switch Pro, and USB/Bluetooth HID gamepads via Raw Input + `hid.dll`)
 - **Jump / Stomp:** `X` / `Space` (Gamepad `A` / Saturn `B`)
 - **Attack:** `Z` (Gamepad `X` / Saturn `A`)
 - **Camera Rotate:** `Q` / `E` (Gamepad `LB` / `RB`)

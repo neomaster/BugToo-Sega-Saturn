@@ -251,3 +251,14 @@
   - A comparação contra `f=6600` mostrou os 3 heróis (`magtitl.spr`, `bugtitl.spr`, `suptitl.spr`) pousados simultaneamente sobre `B`, `u`, `G` do logo VDP2 `Bug Too!`. Atualizada `BT_MODE_TITLE` em `src/core/game_state.c` para reproduzir exatamente essa composição acima do menu nativo.
 - **Verificação Pós-Edição Final**:
   - Build MSVC `/MT /W4 /WX` **0 warnings**; **15/15 CTest** aprovados em `5,98 s`; `bugtoo --check --capture-dir` validado visualmente em `title_logo_updated.png`.
+
+---
+
+## §18 — Sprint 8: Paridade de Jogabilidade no Saturn Real + Joysticks Modernos (`Raw Input + hid.dll`)
+
+- **Teste de Jogabilidade Comparativo (ROM `mednafen_saturn_libretro.dll` vs Port `bugtoo.exe`, commit `e88455e`)**:
+  - Fluxo completo injetado quadro a quadro na ROM (`f=6600..11050`): `TITLE.BFF` → `START GAME` → `ONE PLAYER` → `SELECT HERO` → `SAVE GAME FILE CREATED` → Hub `WEEVIL DEAD` → `WEEVIL DEAD 2 SCENE 1 LOADING` → `HAUNT1.BFF` jogável (caminhada, ações e `PAUSE`), validando paridade 3D/2D com `port_world2_haunted.png` e promovendo todas as **18 linhas** de `docs/coverage.md` para **validado**.
+- **Suporte Nativo a Joysticks Modernos (commit `f8be420`, `src/platform/host_input.c/.h`, `src/tools/bugtoo.c`, `tests/test_host_input.c`)**:
+  - Adicionado **Windows Raw Input + `hid.dll`** (`WM_INPUT` + *hot-plug* `WM_INPUT_DEVICE_CHANGE`), ignorando dispositivos XInput (`IG_`) para evitar duplicidade com `XInputGetState` e mantendo fallback WinMM (`joyGetPosEx`).
+  - Perfis automáticos por `VID/PID` (`bt_host_input_hid_profile` / `bt_host_input_map_hid`): **Sony DualShock 4 / DualSense (`0x054C`)**, **Nintendo Switch Pro / Joy-Con / NSO (`0x057E`)** e **HID genérico (8BitDo / Logitech / USB HID)**, com *hat switch* 8 direções (`0..7` e `1..8`), gatilhos analógicos e *deadzone* de 25% normalizada.
+  - Build MSVC `/MT /W4 /WX` **0 warnings** e **15/15 CTest** aprovados em `4,19 s` (incluindo `test_map_hid` em `test_host_input`).
