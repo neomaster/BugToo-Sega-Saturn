@@ -519,6 +519,40 @@ int main(void) {
         }
     }
 
+    /* Verify interactive non-autoplay gameplay controls in DESERT 1 */
+    g->autoplay = 0;
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    bt_game_step(g, BT_PAD_A); /* skip LOADING */
+    if (g->mode != BT_MODE_PLAYING) {
+        fprintf(stderr, "DESERT 1 did not enter PLAYING\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    float yaw0 = g->cam_yaw;
+    bt_game_step(g, BT_PAD_B | BT_PAD_R); /* jump + rotate camera */
+    if (g->on_ground || g->vy <= 0.0f || !(g->cam_yaw > yaw0)) {
+        fprintf(stderr, "Interactive jump/cam failed (ground=%d vy=%.2f yaw=%.2f->%.2f)\n",
+                g->on_ground, g->vy, yaw0, g->cam_yaw);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_A); /* mid-air tail bounce + attack */
+    if (!g->air_bounce_used || g->attack_timer <= 0) {
+        fprintf(stderr, "Mid-air tail bounce failed (used=%d atk=%d)\n",
+                g->air_bounce_used, g->attack_timer);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_START);
+    if (!g->paused) {
+        fprintf(stderr, "Interactive pause failed\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START);
+    if (g->paused) {
+        fprintf(stderr, "Interactive unpause failed\n");
+        return 1;
+    }
+
     /* Verify BUG_TOO_SAV save/load roundtrip persistence */
     g->save.score = 12345u;
     g->save.lives = 7u;

@@ -165,6 +165,9 @@ typedef struct {
     float facing_yaw;
     float cam_yaw;
     int on_ground;
+    int coyote_timer;
+    int jump_buf;
+    int air_bounce_used;
     int flip_x;
     int hp;
     int invuln_timer;
