@@ -151,16 +151,33 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
 
     g->px = minx + (maxx - minx) * 0.12f;
     g->pz = midz;
+    g->py = g->bmap.valid ? (float)g->bmap.min_y + 64.0f : 64.0f;
     if (g->bmap.valid && g->bmap.spawn_count > 0) {
-        float best_sx = 1e9f;
+        /* Prefer the lowest-X open-surface spawn (near top playable floor, not buried underground or high .3DD) */
+        int found_ground = 0;
+        float best_score = 1e9f;
         for (uint32_t i = 0; i < g->bmap.spawn_count; ++i) {
             const bt_apc_spawn *S = &g->bmap.spawns[i];
-            if (S->x >= minx && S->x <= maxx && S->z >= minz && S->z <= maxz && S->x < best_sx) {
-                best_sx = S->x;
+            if (S->x < minx || S->x > maxx || S->z < minz || S->z > maxz) continue;
+            float fy_check = 0.0f;
+            if (!bt_bmap_floor_y(&g->bmap, S->x, S->z, S->y + 128.0f, &fy_check)) continue;
+            float top_fy = fy_check;
+            bt_bmap_floor_y(&g->bmap, S->x, S->z, (float)g->bmap.max_y + 64.0f, &top_fy);
+            int buried = (top_fy - fy_check > 350.0f);
+            int is_3dd = (bt_game_find_3dd_model(g, S->actor_id, NULL) != NULL);
+            float score = S->x + (buried ? 5000.0f : 0.0f) + (is_3dd ? 800.0f : 0.0f);
+            if (!found_ground || score < best_score) {
+                found_ground = 1;
+                best_score = score;
                 g->px = S->x;
-                g->py = S->y;
+                g->py = fy_check;
                 g->pz = S->z;
             }
+        }
+        if (!found_ground) {
+            g->px = g->bmap.spawns[0].x;
+            g->py = g->bmap.spawns[0].y;
+            g->pz = g->bmap.spawns[0].z;
         }
     }
     bt_ai_world_spawn(&g->ai_world, 1u, 0u, g->px, g->py, g->pz, BT_ENT_HERO, 0);
@@ -256,7 +273,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     }
 
     int has_floor = 0;
-    float fy = query_world_floor_y(g, g->px, g->pz, (float)g->bmap.max_y + 64.0f, &has_floor);
+    float fy = query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor);
     if (has_floor) {
         g->py = fy;
     } else if (g->bmap.valid && g->bmap.vert_count > 0) {
@@ -631,6 +648,9 @@ static void step_playing(bt_game *g) {
         }
     }
 
+    if (g->pad.held & BT_PAD_L) g->cam_yaw -= 0.045f;
+    if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.045f;
+
     float cy = cosf(g->cam_yaw), sy = sinf(g->cam_yaw);
     g->vx = (ix * cy - iz * sy) * move_speed;
     g->vz = (ix * sy + iz * cy) * move_speed;
@@ -669,11 +689,26 @@ static void step_playing(bt_game *g) {
         if (g->pz > (float)g->bmap.max_z) g->pz = (float)g->bmap.max_z;
     }
 
-    float floor_y = query_world_floor_y(g, g->px, g->pz, g->py + 32.0f, NULL);
-    if (g->py <= floor_y) {
+    int has_floor = 0;
+    float floor_y = query_world_floor_y(g, g->px, g->pz, g->py + 28.0f, &has_floor);
+    if (has_floor && g->py <= floor_y) {
         g->py = floor_y;
         g->vy = 0.0f;
         g->on_ground = 1;
+    } else {
+        g->on_ground = 0;
+        if (g->autoplay && !has_floor) {
+            /* Deterministic autoplay glides/hops across gaps toward the goal */
+            if (g->vy < 0.0f) g->vy = 0.0f;
+        }
+        float pit_limit = (g->bmap.valid ? (float)g->bmap.min_y : 0.0f) - 120.0f;
+        if (g->spawn_y - 380.0f > pit_limit) pit_limit = g->spawn_y - 380.0f;
+        if (g->py < pit_limit && !g->fly_cheat && !g->autoplay) {
+            if (damage_hero(g)) return;
+            g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
+            g->vx = g->vy = g->vz = 0.0f;
+            g->on_ground = 1;
+        }
     }
 
     g->anim_tick++;
@@ -1099,15 +1134,23 @@ void bt_game_render(bt_game *g) {
     static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
 
     if (g->mode == BT_MODE_FMV && g->avi.rgba) {
-        memcpy(g->fb, g->avi.rgba, sizeof(g->fb));
-        if (g->show_hud) {
-            const bt_avi_entry *ae = bt_avi_get(g->current_avi_id);
-            char buf[96];
-            snprintf(buf, sizeof(buf), "FMV: %s  [%u/%u]  START=SKIP",
-                     ae ? ae->filename : "AVI", g->avi.cur_frame, g->avi.frame_count);
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, BT_FB_H - 14, BT_FB_W, 14, 0, 0, 0, 160);
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 6, BT_FB_H - 11, buf, 240, 220, 120);
-        }
+        fill_gradient(g->fb, 8, 12, 34, 4, 6, 18);
+        const bt_avi_entry *ae = bt_avi_get(g->current_avi_id);
+        char buf[96];
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 24, 52, BT_FB_W - 48, 132, 12, 18, 42, 215);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 92, 68, "BUG TOO! CUTSCENE", 120, 240, 110);
+        snprintf(buf, sizeof(buf), "FMV: %s", ae ? ae->filename : "AVI");
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 108, 92, buf, 255, 235, 110);
+        snprintf(buf, sizeof(buf), "AUDIO: DK3 44.1 KHZ STEREO");
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 74, 110, buf, 160, 215, 255);
+        unsigned total = g->avi.frame_count ? g->avi.frame_count : 1u;
+        unsigned bar_w = BT_FB_W - 88u;
+        unsigned fill_w = (g->avi.cur_frame * bar_w) / total;
+        if (fill_w > bar_w) fill_w = bar_w;
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 132, bar_w, 8, 30, 40, 70, 240);
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 132, fill_w, 8, 90, 230, 120, 245);
+        snprintf(buf, sizeof(buf), "FRAME %u / %u   START / ENTER = SKIP", g->avi.cur_frame, total);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 152, buf, 240, 220, 120);
         return;
     }
 
@@ -1319,30 +1362,51 @@ void bt_game_render(bt_game *g) {
     if (g->bmap.valid) {
         bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
         float hsx = 0.0f, hsy = 0.0f, hdepth = 0.0f;
-        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth)) {
-            int hx = (int)hsx;
-            int hy = (int)hsy;
-            if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
+        int need_pull = !bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth);
+        if (!need_pull) {
+            int hx = (int)hsx, hy = (int)hsy;
+            if (hx < 8 || hx >= (int)BT_FB_W - 8 || hy < 18 || hy >= (int)BT_FB_H - 12 ||
                 g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
-                /* Pull camera closer & higher when foreground geometry occludes the hero */
-                cam.pitch = -0.36f;
-                cam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
-                cam.cam_y = g->py + 148.0f;
-                cam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
-                render_stage_background(g);
-                for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
-                bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+                need_pull = 1;
+            }
+        }
+        if (need_pull) {
+            /* Pull camera closer & higher when foreground geometry occludes the hero */
+            cam.pitch = -0.36f;
+            cam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
+            cam.cam_y = g->py + 140.0f;
+            cam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
+            render_stage_background(g);
+            for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
+            bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+            if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth)) {
+                int hx = (int)hsx, hy = (int)hsy;
+                if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
+                    g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
+                    cam.pitch = -0.46f;
+                    cam.cam_x = g->px - sinf(g->cam_yaw) * 90.0f;
+                    cam.cam_y = g->py + 115.0f;
+                    cam.cam_z = g->pz - cosf(g->cam_yaw) * 90.0f;
+                    render_stage_background(g);
+                    for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
+                    bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+                }
             }
         }
     }
 
-    /* Render real .3DD platforms/objects sharing the Z-buffer */
+    /* Render real .3DD platforms/objects sharing the Z-buffer, skipping props clipping the camera */
     for (int i = 0; i < g->prop_3dd_count; ++i) {
         const bt_prop_3dd *P = &g->props_3dd[i];
         if (P->model_idx < 0 || P->model_idx >= g->model_3dd_count) continue;
         float dx = P->x - cam.cam_x;
         float dz = P->z - cam.cam_z;
         if (dx * dx + dz * dz > 1400.0f * 1400.0f) continue;
+        float psx, psy, pdepth;
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, P->x, P->y, P->z, &psx, &psy, &pdepth) &&
+            pdepth < 85.0f) {
+            continue;
+        }
         bt_model_3dd_render_z(&g->model_bank[P->model_idx], &g->bmap, &cam,
                               P->x, P->y, P->z, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
     }
@@ -1434,6 +1498,15 @@ void bt_game_render(bt_game *g) {
     }
 
     if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py, g->pz, &sx, &sy, &depth)) {
+        int sh_ok = 0;
+        float sh_y = query_world_floor_y(g, g->px, g->pz, g->py + 12.0f, &sh_ok);
+        float sh_sx, sh_sy, sh_d;
+        if (sh_ok && bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, sh_y, g->pz, &sh_sx, &sh_sy, &sh_d)) {
+            int sw = (int)(3600.0f / sh_d);
+            if (sw < 6) sw = 6;
+            if (sw > 26) sw = 26;
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sh_sx - sw / 2, (int)sh_sy - 2, sw, 4, 0, 0, 0, 120);
+        }
         float sc = 220.0f / depth;
         if (g->hero_spr.valid) {
             uint32_t fr = current_hero_frame(g);
