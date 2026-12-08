@@ -783,23 +783,35 @@ static void step_playing(bt_game *g) {
         float dx = g->goal_x - g->px;
         float dz = g->goal_z - g->pz;
         float d = sqrtf(dx * dx + dz * dz);
-        if (fabsf(dx) > 64.0f && can_step_to(g, g->px + (dx > 0.0f ? move_speed : -move_speed), g->pz, g->py)) {
+        if (g->current_level_id == 1 && fabsf(dx) > 96.0f &&
+            can_step_to(g, g->px + (dx > 0.0f ? move_speed : -move_speed), g->pz, g->py)) {
             ix = (dx > 0.0f) ? 1.0f : -1.0f;
             iz = 0.0f;
         } else if (d > 1.0f) {
             ix = dx / d;
             iz = dz / d;
+            if (!can_step_to(g, g->px + ix * move_speed * 2.0f, g->pz + iz * move_speed * 2.0f, g->py)) {
+                if (fabsf(dx) > 32.0f && can_step_to(g, g->px + (dx > 0.0f ? move_speed : -move_speed), g->pz, g->py)) {
+                    ix = (dx > 0.0f) ? 1.0f : -1.0f;
+                    iz = 0.0f;
+                } else if (can_step_to(g, g->px, g->pz - move_speed * 2.0f, g->py)) {
+                    iz = -0.85f;
+                } else {
+                    iz = 0.85f;
+                }
+            }
         }
         float step_x = ix * move_speed;
         float step_z = iz * move_speed;
-        if (!can_step_to(g, g->px + step_x * 2.0f, g->pz, g->py)) {
-            iz = (g->pz < g->goal_z + 64.0f) ? 0.85f : -0.85f;
-        }
         if (g->on_ground) {
             int blocked = !can_step_to(g, g->px + step_x * 3.0f, g->pz + step_z * 3.0f, g->py);
             int ahead_floor = 0;
             query_world_floor_y(g, g->px + step_x * 6.0f, g->pz + step_z * 6.0f, g->py + 32.0f, &ahead_floor);
             if (blocked || !ahead_floor) auto_jump = 1;
+        } else if (!g->floating && g->vy < -0.5f) {
+            int below_floor = 0;
+            query_world_floor_y(g, g->px, g->pz, g->py + 16.0f, &below_floor);
+            if (!below_floor) auto_jump = 1;
         }
         for (int ei = 0; ei < g->enemy_count; ++ei) {
             if (!g->enemies[ei].alive) continue;
@@ -856,7 +868,7 @@ static void step_playing(bt_game *g) {
         jumped_this_frame = 1;
         play_sfx(g, 0);
     } else if (!g->fly_cheat && !g->on_ground) {
-        if ((g->pad.pressed & BT_PAD_C) && !jumped_this_frame) {
+        if (((g->pad.pressed & BT_PAD_C) || auto_jump) && !jumped_this_frame) {
             g->air_c_presses++;
             if (g->air_c_presses >= 2) {
                 g->floating = 1;
@@ -1410,30 +1422,8 @@ void bt_game_render(bt_game *g) {
     static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
 
     if (g->mode == BT_MODE_FMV && g->avi.rgba) {
-        for (size_t i = 0; i < (size_t)BT_FB_W * BT_FB_H; ++i) {
-            g->fb[i * 4u + 0u] = 0u;
-            g->fb[i * 4u + 1u] = 0u;
-            g->fb[i * 4u + 2u] = 0u;
-            g->fb[i * 4u + 3u] = 255u;
-        }
-        int aw = (int)g->avi.width;
-        int ah = (int)g->avi.height;
-        int ox = ((int)BT_FB_W - aw) / 2;
-        int oy = ((int)BT_FB_H - ah) / 2;
-        for (int y = 0; y < ah; ++y) {
-            int dy = oy + y;
-            if (dy < 0 || dy >= (int)BT_FB_H) continue;
-            for (int x = 0; x < aw; ++x) {
-                int dx = ox + x;
-                if (dx < 0 || dx >= (int)BT_FB_W) continue;
-                const uint8_t *src = g->avi.rgba + ((size_t)y * (size_t)aw + (size_t)x) * 4u;
-                uint8_t *dst = g->fb + ((size_t)dy * BT_FB_W + (size_t)dx) * 4u;
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255u;
-            }
-        }
+        /* bt_duck_avi_step already centers the decoded frame into avi.rgba at BT_FB_W x BT_FB_H */
+        memcpy(g->fb, g->avi.rgba, sizeof(g->fb));
         return;
     }
 
