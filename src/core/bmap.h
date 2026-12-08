@@ -86,6 +86,10 @@ int bt_bmap_raycast(const bt_bmap *bm,
                     float x0, float y0, float z0,
                     float x1, float y1, float z1,
                     float *out_t);
+int bt_bmap_raycast_walls(const bt_bmap *bm,
+                          float x0, float y0, float z0,
+                          float x1, float y1, float z1,
+                          float *out_t);
 int bt_bmap_wall_blocked(const bt_bmap *bm,
                          float px, float py, float pz,
                          float nx, float nz,

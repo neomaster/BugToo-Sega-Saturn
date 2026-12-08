@@ -783,17 +783,27 @@ static uint32_t current_hero_frame(const bt_game *g) {
         uint32_t tick = (uint32_t)(45 - g->crush_timer);
         return bt_sprite_seq_frame(sp, seq, tick);
     }
+    uint32_t dir_off = 0u;
+    if (fabsf(g->vz) > fabsf(g->vx) + 0.1f) {
+        dir_off = (g->vz < 0.0f) ? 1u : 2u;
+    }
     uint32_t seq = 0u;
-    if (g->crouching && sp->seq_count > 4u) {
-        seq = 4u;
-    } else if (g->floating && sp->seq_count > 5u) {
-        seq = 5u;
+    if (g->crouching) {
+        seq = (sp->seq_count > 23u + dir_off) ? (23u + dir_off) : ((sp->seq_count > 4u) ? 4u : 0u);
+    } else if (g->floating) {
+        seq = (sp->seq_count > 18u + dir_off) ? (18u + dir_off) : ((sp->seq_count > 5u) ? 5u : 0u);
     } else if (!g->on_ground) {
-        seq = (sp->seq_count > 2u) ? 2u : 0u;
+        seq = (sp->seq_count > 6u + dir_off) ? (6u + dir_off) : ((sp->seq_count > 2u) ? 2u : 0u);
     } else if (g->attack_timer > 0) {
-        seq = (sp->seq_count > 3u) ? 3u : 0u;
+        seq = (sp->seq_count > 12u + dir_off) ? (12u + dir_off) : ((sp->seq_count > 3u) ? 3u : 0u);
     } else if (fabsf(g->vx) > 0.25f || fabsf(g->vz) > 0.25f) {
-        seq = (sp->seq_count > 1u) ? 1u : 0u;
+        if ((g->pad.held & BT_PAD_Z) && sp->seq_count > 15u + dir_off) {
+            seq = 15u + dir_off;
+        } else if (sp->seq_count > 3u + dir_off) {
+            seq = 3u + dir_off;
+        } else {
+            seq = (sp->seq_count > 1u) ? 1u : 0u;
+        }
     } else if (g->ai_world.hero_idx >= 0 && g->ai_world.hero_idx < g->ai_world.actor_count) {
         uint16_t vm_seq = g->ai_world.actors[g->ai_world.hero_idx].seq_id;
         if (vm_seq < sp->seq_count) seq = vm_seq;
@@ -2046,7 +2056,7 @@ void bt_game_render(bt_game *g) {
 
     /* BT_MODE_PLAYING: smooth camera follow + wall avoidance + Z-buffer BMAP + .3DD + APC actors + Hero */
     float target_cx = g->px + sinf(g->cam_yaw) * 230.0f;
-    float target_cy = g->py + 105.0f;
+    float target_cy = g->py + 78.0f;
     float target_cz = g->pz - cosf(g->cam_yaw) * 230.0f;
     if (!g->cam_init) {
         g->cam_x = target_cx;
@@ -2061,75 +2071,38 @@ void bt_game_render(bt_game *g) {
 
     bt_bmap_camera cam;
     cam.yaw = g->cam_yaw;
-    cam.pitch = -0.22f;
+    cam.pitch = -0.14f;
     cam.fov = 220.0f;
     cam.wireframe = g->wireframe;
     cam.cam_x = g->cam_x;
     cam.cam_y = g->cam_y;
     cam.cam_z = g->cam_z;
 
-    /* Ensure camera never enters ceilings/walls along hero-to-camera ray */
+    /* Ensure camera avoids solid walls/ceilings without sudden zoom-ins on floor seams or props */
     if (g->bmap.valid) {
         float hx = g->px;
-        float hy = g->py + 36.0f;
+        float hy = g->py + 40.0f;
         float hz = g->pz;
         float hit_t = 1.0f;
-        if (bt_bmap_raycast(&g->bmap, hx, hy, hz, cam.cam_x, cam.cam_y, cam.cam_z, &hit_t)) {
-            float pull = hit_t * 0.85f;
-            if (pull < 0.25f) pull = 0.25f;
+        if (bt_bmap_raycast_walls(&g->bmap, hx, hy, hz, cam.cam_x, cam.cam_y, cam.cam_z, &hit_t) &&
+            hit_t < 0.98f) {
+            float pull = hit_t * 0.90f;
+            if (pull < 0.72f) pull = 0.72f;
             cam.cam_x = hx + (cam.cam_x - hx) * pull;
             cam.cam_y = hy + (cam.cam_y - hy) * pull;
             cam.cam_z = hz + (cam.cam_z - hz) * pull;
         }
         float ceil_t = 1.0f;
-        if (bt_bmap_raycast(&g->bmap, cam.cam_x, hy, cam.cam_z, cam.cam_x, cam.cam_y + 18.0f, cam.cam_z, &ceil_t)) {
+        if (bt_bmap_raycast_walls(&g->bmap, cam.cam_x, hy, cam.cam_z, cam.cam_x, cam.cam_y + 18.0f, cam.cam_z, &ceil_t)) {
             float max_cy = hy + ((cam.cam_y + 18.0f) - hy) * ceil_t - 18.0f;
             if (max_cy < hy + 16.0f) max_cy = hy + 16.0f;
             if (cam.cam_y > max_cy) cam.cam_y = max_cy;
-        }
-        float cdx = cam.cam_x - hx;
-        float cdz = cam.cam_z - hz;
-        float hdist = sqrtf(cdx * cdx + cdz * cdz);
-        if (hdist > 1.0f && hit_t < 0.99f) {
-            cam.pitch = atan2f(hy - cam.cam_y, hdist);
         }
     }
 
     for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
     if (g->bmap.valid) {
         bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
-        float hsx = 0.0f, hsy = 0.0f, hdepth = 0.0f;
-        int need_pull = !bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth);
-        if (!need_pull) {
-            int hx = (int)hsx, hy = (int)hsy;
-            if (hx < 8 || hx >= (int)BT_FB_W - 8 || hy < 18 || hy >= (int)BT_FB_H - 12 ||
-                g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
-                need_pull = 1;
-            }
-        }
-        if (need_pull) {
-            /* Pull camera closer & higher when foreground geometry occludes the hero */
-            cam.pitch = -0.36f;
-            cam.cam_x = g->px + sinf(g->cam_yaw) * 135.0f;
-            cam.cam_y = g->py + 140.0f;
-            cam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
-            render_stage_background(g);
-            for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
-            bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
-            if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hdepth)) {
-                int hx = (int)hsx, hy = (int)hsy;
-                if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
-                    g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
-                    cam.pitch = -0.46f;
-                    cam.cam_x = g->px + sinf(g->cam_yaw) * 90.0f;
-                    cam.cam_y = g->py + 115.0f;
-                    cam.cam_z = g->pz - cosf(g->cam_yaw) * 90.0f;
-                    render_stage_background(g);
-                    for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
-                    bt_bmap_render_z(&g->bmap, &cam, g->fb, g->zbuf, BT_FB_W, BT_FB_H);
-                }
-            }
-        }
     }
 
     /* Render real .3DD platforms/objects sharing the Z-buffer, skipping props clipping the camera */

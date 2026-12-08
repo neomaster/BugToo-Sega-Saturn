@@ -375,9 +375,11 @@ static void raycast_quad(const bt_bmap *bm, uint32_t qi,
                          float rminx, float rmaxx,
                          float rminy, float rmaxy,
                          float rminz, float rmaxz,
+                         int walls_only,
                          float *best_t, int *hit) {
     if (qi >= bm->quad_count) return;
     const bt_bmap_quad *q = &bm->quads[qi];
+    if (walls_only && abs((int)q->ny) >= 180) return;
     if (q->v[0] >= bm->vert_count || q->v[1] >= bm->vert_count ||
         q->v[2] >= bm->vert_count || q->v[3] >= bm->vert_count) {
         return;
@@ -399,6 +401,7 @@ static void raycast_quad(const bt_bmap *bm, uint32_t qi,
         if (vs[k]->z < qminz) qminz = vs[k]->z;
         if (vs[k]->z > qmaxz) qmaxz = vs[k]->z;
     }
+    if (walls_only && (qmaxy - qminy) <= 16) return;
     if ((float)qmaxx < rminx || (float)qminx > rmaxx ||
         (float)qmaxy < rminy || (float)qminy > rmaxy ||
         (float)qmaxz < rminz || (float)qminz > rmaxz) {
@@ -415,10 +418,11 @@ static void raycast_quad(const bt_bmap *bm, uint32_t qi,
     }
 }
 
-int bt_bmap_raycast(const bt_bmap *bm,
-                    float x0, float y0, float z0,
-                    float x1, float y1, float z1,
-                    float *out_t) {
+static int bmap_raycast_impl(const bt_bmap *bm,
+                             float x0, float y0, float z0,
+                             float x1, float y1, float z1,
+                             int walls_only,
+                             float *out_t) {
     if (!bm || !bm->valid) return 0;
     float dx = x1 - x0;
     float dy = y1 - y0;
@@ -449,7 +453,7 @@ int bt_bmap_raycast(const bt_bmap *bm,
                 for (uint32_t qi = start_qi; qi < bm->quad_count; ++qi) {
                     raycast_quad(bm, qi, x0, y0, z0, dx, dy, dz,
                                  rminx, rmaxx, rminy, rmaxy, rminz, rmaxz,
-                                 &best_t, &hit);
+                                 walls_only, &best_t, &hit);
                     if ((bm->quads[qi].flags & 0x80u) != 0) break;
                 }
             }
@@ -458,12 +462,26 @@ int bt_bmap_raycast(const bt_bmap *bm,
         for (uint32_t qi = 0; qi < bm->quad_count; ++qi) {
             raycast_quad(bm, qi, x0, y0, z0, dx, dy, dz,
                          rminx, rmaxx, rminy, rmaxy, rminz, rmaxz,
-                         &best_t, &hit);
+                         walls_only, &best_t, &hit);
         }
     }
 
     if (hit && out_t) *out_t = best_t;
     return hit;
+}
+
+int bt_bmap_raycast(const bt_bmap *bm,
+                    float x0, float y0, float z0,
+                    float x1, float y1, float z1,
+                    float *out_t) {
+    return bmap_raycast_impl(bm, x0, y0, z0, x1, y1, z1, 0, out_t);
+}
+
+int bt_bmap_raycast_walls(const bt_bmap *bm,
+                          float x0, float y0, float z0,
+                          float x1, float y1, float z1,
+                          float *out_t) {
+    return bmap_raycast_impl(bm, x0, y0, z0, x1, y1, z1, 1, out_t);
 }
 
 static int check_quad_wall(const bt_bmap *bm, uint32_t qi,
