@@ -286,11 +286,11 @@ int main(void) {
     }
     g->fly_cheat = 0;
 
-    /* TITLE -> WORLDSEL -> OPTIONS navigation & non-black renders */
+    /* TITLE (PRESS START -> MAIN MENU -> SELECT HERO) -> WORLDSEL -> OPTIONS navigation */
     g->title_cursor = 0;
     g->options_cursor = 0;
-    if (bt_game_load_level(g, 18) != 0 || g->mode != BT_MODE_TITLE) {
-        fprintf(stderr, "TITLE load failed\n");
+    if (bt_game_load_level(g, 18) != 0 || g->mode != BT_MODE_TITLE || g->title_stage != 0) {
+        fprintf(stderr, "TITLE load failed (mode=%d stage=%d)\n", (int)g->mode, g->title_stage);
         return 1;
     }
     bt_game_render(g);
@@ -298,7 +298,13 @@ int main(void) {
         fprintf(stderr, "TITLE screen rendered blank\n");
         return 1;
     }
-    bt_game_step(g, BT_PAD_DOWN); /* cursor 1: WORLD SELECT */
+    bt_game_step(g, 0u);           /* release START from CHEAT launch */
+    bt_game_step(g, BT_PAD_START); /* PRESS START -> MAIN MENU (title_stage=1) */
+    if (g->title_stage != 1) {
+        fprintf(stderr, "TITLE PRESS START did not enter main menu (stage=%d)\n", g->title_stage);
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_RIGHT); /* cursor 0 (START GAME) -> 1 (WORLD SELECT) */
     bt_game_step(g, BT_PAD_A);
     if (g->mode != BT_MODE_WORLDSEL) {
         fprintf(stderr, "TITLE -> WORLDSEL failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
@@ -312,31 +318,46 @@ int main(void) {
         return 1;
     }
     bt_game_step(g, BT_PAD_C);
-    if (g->mode != BT_MODE_TITLE) {
-        fprintf(stderr, "WORLDSEL -> TITLE back failed\n");
+    if (g->mode != BT_MODE_TITLE || g->title_stage != 1) {
+        fprintf(stderr, "WORLDSEL -> TITLE back failed (mode=%d stage=%d)\n", (int)g->mode, g->title_stage);
         return 1;
     }
 
-    bt_game_step(g, BT_PAD_DOWN); /* cursor 2: HERO */
-    bt_game_step(g, 0u);          /* release edge before next DOWN */
-    bt_game_step(g, BT_PAD_DOWN); /* cursor 3: OPTIONS */
+    bt_game_step(g, BT_PAD_LEFT);  /* cursor 1 -> 0 (START GAME) */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A);     /* enter SELECT HERO (title_stage=2) */
+    if (g->title_stage != 2) {
+        fprintf(stderr, "TITLE START GAME did not enter SELECT HERO (stage=%d)\n", g->title_stage);
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, BT_PAD_C);     /* back to MAIN MENU */
+    if (g->title_stage != 1) {
+        fprintf(stderr, "SELECT HERO -> MAIN MENU back failed (stage=%d)\n", g->title_stage);
+        return 1;
+    }
+
+    bt_game_step(g, BT_PAD_DOWN);  /* cursor 0 -> 2 (OPTIONS) */
     bt_game_step(g, BT_PAD_A);
     if (g->mode != BT_MODE_OPTIONS) {
         fprintf(stderr, "TITLE -> OPTIONS failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
         return 1;
     }
     int m0 = g->music_on;
-    bt_game_step(g, 0u);          /* release A edge from entering OPTIONS */
-    bt_game_step(g, BT_PAD_A);      /* toggle music */
-    bt_game_step(g, BT_PAD_DOWN);   /* stereo */
+    int sfx0 = g->sfx_on;
+    bt_game_step(g, 0u);           /* release A edge from entering OPTIONS */
+    bt_game_step(g, BT_PAD_A);       /* row 0: toggle music */
+    bt_game_step(g, BT_PAD_DOWN);    /* row 1: sfx */
+    bt_game_step(g, BT_PAD_RIGHT);   /* toggle sfx -> OFF */
+    bt_game_step(g, BT_PAD_DOWN);    /* row 2: stereo */
     int s0 = g->stereo_on;
-    bt_game_step(g, BT_PAD_RIGHT);  /* toggle stereo */
-    bt_game_step(g, BT_PAD_DOWN);   /* volume */
-    bt_game_step(g, BT_PAD_LEFT);   /* volume 15 -> 14 */
+    bt_game_step(g, BT_PAD_RIGHT);   /* toggle stereo */
+    bt_game_step(g, BT_PAD_DOWN);    /* row 3: volume */
+    bt_game_step(g, BT_PAD_LEFT);    /* volume 15 -> 14 */
     bt_game_render(g);
-    if (g->music_on == m0 || g->stereo_on == s0 || g->volume != 14u) {
-        fprintf(stderr, "OPTIONS toggles failed: music=%d stereo=%d vol=%u\n",
-                g->music_on, g->stereo_on, g->volume);
+    if (g->music_on == m0 || g->sfx_on == sfx0 || g->stereo_on == s0 || g->volume != 14u) {
+        fprintf(stderr, "OPTIONS toggles failed: music=%d sfx=%d stereo=%d vol=%u\n",
+                g->music_on, g->sfx_on, g->stereo_on, g->volume);
         return 1;
     }
     bt_game_step(g, BT_PAD_C);
@@ -344,7 +365,17 @@ int main(void) {
         fprintf(stderr, "OPTIONS -> TITLE back failed\n");
         return 1;
     }
+    /* Verify sfx_on == 0 gates play_sfx (no SFX emitted when entering SELECT HERO) */
+    int sfx_before = spy.sfx_calls;
+    g->title_cursor = 0;
+    bt_game_step(g, BT_PAD_A);
+    bt_game_step(g, 0u);          /* release A edge before subsequent tests */
+    if (spy.sfx_calls != sfx_before) {
+        fprintf(stderr, "sfx_on=0 did not gate play_sfx (before=%d after=%d)\n", sfx_before, spy.sfx_calls);
+        return 1;
+    }
     g->music_on = 1;
+    g->sfx_on = 1;
     g->stereo_on = 1;
     g->volume = 15u;
 

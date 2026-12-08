@@ -115,6 +115,7 @@ typedef struct {
 
     /* Options */
     int music_on;
+    int sfx_on;
     int stereo_on;
     unsigned volume;
     int wireframe;
@@ -123,6 +124,7 @@ typedef struct {
     int fly_cheat;
 
     /* Menus & Cheat Screen (0.BIN FUN_060146c8) */
+    int title_stage; /* 0 = PRESS START, 1 = MAIN MENU, 2 = SELECT HERO */
     int title_cursor;
     int world_cursor;
     int stage_in_world_cursor;

@@ -22,7 +22,7 @@ static void emit_audio(bt_game *g, bt_audio_cmd_kind kind, int track,
 }
 
 static void play_sfx(bt_game *g, int clip_idx) {
-    if (g->sndd.clip_count <= 0) return;
+    if (!g->sfx_on || g->sndd.clip_count <= 0) return;
     int idx = clip_idx % g->sndd.clip_count;
     if (idx < 0) idx += g->sndd.clip_count;
     const bt_sndd_clip *c = &g->sndd.clips[idx];
@@ -557,6 +557,7 @@ int bt_game_load_level(bt_game *g, int level_id) {
         g->mode = BT_MODE_LEGALS;
     } else if (level_id == 18) {
         g->mode = BT_MODE_TITLE;
+        g->title_stage = 0;
     } else if (level_id == 0 || level_id == 6) {
         g->mode = BT_MODE_CHEAT;
     } else if (lev->kind == BT_KIND_SLIDE) {
@@ -620,6 +621,7 @@ int bt_game_init(bt_game *g, cdimage *cd, const char *save_path, bt_audio_cb aud
     g->audio_cb = audio_cb;
     g->audio_user = audio_user;
     g->music_on = 1;
+    g->sfx_on = 1;
     g->stereo_on = 1;
     g->volume = 15u;
     g->show_hud = 1;
@@ -1194,35 +1196,66 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
             break;
 
         case BT_MODE_TITLE: {
-            const int nitems = 7;
-            if (g->pad.pressed & BT_PAD_UP)   g->title_cursor = (g->title_cursor + nitems - 1) % nitems;
-            if (g->pad.pressed & BT_PAD_DOWN) g->title_cursor = (g->title_cursor + 1) % nitems;
-            if (g->title_cursor == 2 && (g->pad.pressed & (BT_PAD_LEFT | BT_PAD_RIGHT))) {
-                g->save.hero = (g->save.hero + ((g->pad.pressed & BT_PAD_RIGHT) ? 1u : 2u)) % 3u;
+            if (g->autoplay && g->mode_timer > 18u) {
+                int ncamp = 0;
+                const int *camp = bt_campaign_order(&ncamp);
+                int lid = camp[g->current_campaign_idx % ncamp];
+                const bt_level_entry *lev = bt_level_get(lid);
+                if (lev && lev->intro_avi >= 0) bt_game_start_avi(g, lev->intro_avi, BT_MODE_PLAYING, lid);
+                else bt_game_load_level(g, lid);
+                break;
             }
-            if ((g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C)) ||
-                (g->autoplay && g->mode_timer > 18u)) {
-                int sel = g->autoplay ? 0 : g->title_cursor;
-                if (sel == 0) {
+            if (g->title_stage == 0) {
+                if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C)) {
+                    g->title_stage = 1;
+                    play_sfx(g, 0);
+                }
+            } else if (g->title_stage == 1) {
+                const int nitems = 6; /* 2 columns x 3 rows */
+                if (g->pad.pressed & BT_PAD_UP)    g->title_cursor = (g->title_cursor + nitems - 2) % nitems;
+                if (g->pad.pressed & BT_PAD_DOWN)  g->title_cursor = (g->title_cursor + 2) % nitems;
+                if (g->pad.pressed & (BT_PAD_LEFT | BT_PAD_RIGHT)) g->title_cursor ^= 1;
+                if (g->pad.pressed & BT_PAD_C) {
+                    g->title_stage = 0;
+                } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
+                    int sel = g->title_cursor;
+                    if (sel == 0) {
+                        g->title_stage = 2; /* SELECT HERO */
+                        play_sfx(g, 0);
+                    } else if (sel == 1) {
+                        g->mode = BT_MODE_WORLDSEL;
+                    } else if (sel == 2) {
+                        g->return_mode = BT_MODE_TITLE;
+                        g->mode = BT_MODE_OPTIONS;
+                    } else if (sel == 3) {
+                        bt_game_load_level(g, 0);
+                    } else if (sel == 4) {
+                        bt_game_load_level(g, 61);
+                    } else if (sel == 5) {
+                        bt_game_load_level(g, 71);
+                    }
+                }
+            } else {
+                /* title_stage == 2: SELECT HERO (visual order left-to-right: 1=Maggot Dog, 0=Bug, 2=SuperFly) */
+                static const unsigned k_vis_order[3] = { 1u, 0u, 2u };
+                int cur_vis = (g->save.hero == 1u) ? 0 : ((g->save.hero == 0u) ? 1 : 2);
+                if (g->pad.pressed & BT_PAD_LEFT) {
+                    g->save.hero = k_vis_order[(cur_vis + 2) % 3];
+                    play_sfx(g, 0);
+                }
+                if (g->pad.pressed & BT_PAD_RIGHT) {
+                    g->save.hero = k_vis_order[(cur_vis + 1) % 3];
+                    play_sfx(g, 0);
+                }
+                if (g->pad.pressed & BT_PAD_C) {
+                    g->title_stage = 1;
+                } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
                     int ncamp = 0;
                     const int *camp = bt_campaign_order(&ncamp);
                     int lid = camp[g->current_campaign_idx % ncamp];
                     const bt_level_entry *lev = bt_level_get(lid);
                     if (lev && lev->intro_avi >= 0) bt_game_start_avi(g, lev->intro_avi, BT_MODE_PLAYING, lid);
                     else bt_game_load_level(g, lid);
-                } else if (sel == 1) {
-                    g->mode = BT_MODE_WORLDSEL;
-                } else if (sel == 2) {
-                    g->save.hero = (g->save.hero + 1u) % 3u;
-                } else if (sel == 3) {
-                    g->return_mode = BT_MODE_TITLE;
-                    g->mode = BT_MODE_OPTIONS;
-                } else if (sel == 4) {
-                    bt_game_load_level(g, 0);
-                } else if (sel == 5) {
-                    bt_game_load_level(g, 61);
-                } else if (sel == 6) {
-                    bt_game_load_level(g, 71);
                 }
             }
             break;
@@ -1247,21 +1280,25 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
         }
 
         case BT_MODE_OPTIONS: {
-            if (g->pad.pressed & BT_PAD_UP)   g->options_cursor = (g->options_cursor + 3) % 4;
-            if (g->pad.pressed & BT_PAD_DOWN) g->options_cursor = (g->options_cursor + 1) % 4;
+            const int nopts = 6;
+            if (g->pad.pressed & BT_PAD_UP)   g->options_cursor = (g->options_cursor + nopts - 1) % nopts;
+            if (g->pad.pressed & BT_PAD_DOWN) g->options_cursor = (g->options_cursor + 1) % nopts;
             int lr = (g->pad.pressed & BT_PAD_RIGHT) ? 1 : ((g->pad.pressed & BT_PAD_LEFT) ? -1 : 0);
             if (lr != 0 || (g->pad.pressed & (BT_PAD_A | BT_PAD_B))) {
                 if (g->options_cursor == 0) {
                     g->music_on = !g->music_on;
                     if (!g->music_on) emit_audio(g, BT_AUDIO_STOP, 0, NULL, NULL, 0, 0, 0);
                 } else if (g->options_cursor == 1) {
-                    g->stereo_on = !g->stereo_on;
+                    g->sfx_on = !g->sfx_on;
+                    if (g->sfx_on) play_sfx(g, 0);
                 } else if (g->options_cursor == 2) {
+                    g->stereo_on = !g->stereo_on;
+                } else if (g->options_cursor == 3) {
                     int v = (int)g->volume + (lr != 0 ? lr : 1);
                     if (v < 0) v = 0;
                     if (v > 15) v = 15;
                     g->volume = (unsigned)v;
-                } else if (g->options_cursor == 3) {
+                } else if (g->options_cursor == 5) {
                     g->mode = g->return_mode;
                 }
             }
@@ -1433,8 +1470,8 @@ void bt_game_render(bt_game *g) {
             const bt_level_entry *lev = bt_level_get(g->current_level_id);
             char buf[96];
             if (g->mode == BT_MODE_LOADING) {
-                snprintf(buf, sizeof(buf), "STAGE: %s  (%s)",
-                         lev ? lev->display_name : "", g->prgb.name);
+                snprintf(buf, sizeof(buf), "STAGE: %s",
+                         lev ? lev->display_name : "");
             } else {
                 snprintf(buf, sizeof(buf), "%s  SLIDE %u/%u  (%s)",
                          lev ? lev->display_name : "",
@@ -1480,30 +1517,52 @@ void bt_game_render(bt_game *g) {
             uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
             bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 146, 78, 0.85f, 0);
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 102, 134, 192, 88, 8, 12, 24, 178);
-
-        char hero_row[48];
-        snprintf(hero_row, sizeof(hero_row), "HERO: %s", k_heroes[g->save.hero % 3u]);
-        const char *items[7] = {
-            "START CAMPAIGN",
-            "WORLD SELECT (6 WORLDS)",
-            hero_row,
-            "OPTIONS",
-            "CHEAT SCREEN (72 STAGES)",
-            "ARTWORK SLIDESHOW",
-            "END CREDITS"
-        };
-        for (int i = 0; i < 7; ++i) {
-            int y = 140 + i * 11;
-            int sel = (i == g->title_cursor);
-            if (sel) {
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 108, y - 2, 180, 10, 40, 120, 220, 195);
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 112, y, ">", 255, 255, 80);
+        if (g->title_stage == 0) {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, 200, BT_FB_W, 40, 8, 12, 24, 155);
+            if ((g->total_frames % 32u) < 24u) {
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 206, "PRESS START", 255, 235, 90);
             }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, items[i],
-                                sel ? 255 : 215, sel ? 255 : 225, sel ? 120 : 235);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 224, "ENTER/SPACE: START   F5: UPSCALE", 180, 220, 255);
+        } else if (g->title_stage == 1) {
+            static const char *const k_title_items[6] = {
+                "START GAME", "WORLD SELECT",
+                "OPTIONS",    "CHEAT",
+                "GALLERY",    "CREDITS"
+            };
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 20, 190, 280, 44, 8, 12, 24, 185);
+            for (int i = 0; i < 6; ++i) {
+                int col = i & 1;
+                int row = i >> 1;
+                int x = col ? 176 : 32;
+                int y = 195 + row * 13;
+                int sel = (i == g->title_cursor);
+                if (sel) {
+                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, x - 4, y - 2, 124, 11, 40, 120, 220, 195);
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, y, ">", 255, 255, 80);
+                }
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x + 10, y, k_title_items[i],
+                                    sel ? 255 : 215, sel ? 255 : 225, sel ? 120 : 235);
+            }
+        } else {
+            static const unsigned k_vis_ids[3] = { 1u, 0u, 2u };
+            static const int k_vis_x[3]        = { 36, 148, 216 };
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 20, 190, 280, 44, 8, 12, 24, 185);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 194, "SELECT HERO", 255, 220, 70);
+            for (int vi = 0; vi < 3; ++vi) {
+                unsigned hid = k_vis_ids[vi];
+                int sel = ((g->save.hero % 3u) == hid);
+                int x = k_vis_x[vi];
+                int y = 207;
+                if (sel) {
+                    int w = (int)strlen(k_heroes[hid]) * 6 + 16;
+                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, x - 4, y - 2, w, 11, 40, 120, 220, 195);
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, y, ">", 255, 255, 80);
+                }
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x + 10, y, k_heroes[hid],
+                                    sel ? 255 : 200, sel ? 255 : 210, sel ? 120 : 225);
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 222, "LEFT/RIGHT: HERO  A: GO  C: BACK", 180, 220, 255);
         }
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 24, 228, "ARROWS/PAD MOVE  ENTER/Z OK  F5 UPSCALE", 180, 220, 255);
         return;
     }
 
@@ -1526,19 +1585,22 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_OPTIONS) {
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 48, 224, 136, 8, 12, 26, 225);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 124, 58, "OPTIONS", 255, 220, 70);
-        char rows[4][48];
-        snprintf(rows[0], sizeof(rows[0]), "MUSIC (CD-DA): %s", g->music_on ? "ON" : "OFF");
-        snprintf(rows[1], sizeof(rows[1]), "AUDIO MODE:    %s", g->stereo_on ? "STEREO" : "MONO");
-        snprintf(rows[2], sizeof(rows[2]), "VOLUME:        %u / 15", g->volume);
-        snprintf(rows[3], sizeof(rows[3]), "BACK");
-        for (int i = 0; i < 4; ++i) {
-            int y = 84 + i * 20;
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 36, 252, 168, 8, 12, 26, 225);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 138, 44, "OPTIONS", 255, 220, 70);
+        char rows[6][48];
+        snprintf(rows[0], sizeof(rows[0]), "MUSIC:  %s", g->music_on ? "ON" : "OFF");
+        snprintf(rows[1], sizeof(rows[1]), "SFX:    %s", g->sfx_on ? "ON" : "OFF");
+        snprintf(rows[2], sizeof(rows[2]), "AUDIO:  %s", g->stereo_on ? "STEREO" : "MONO");
+        snprintf(rows[3], sizeof(rows[3]), "VOLUME: %u / 15", g->volume);
+        snprintf(rows[4], sizeof(rows[4]), "PAD: SATURN (C=JUMP Z=RUN)");
+        snprintf(rows[5], sizeof(rows[5]), "BACK");
+        for (int i = 0; i < 6; ++i) {
+            int y = 66 + i * 20;
             int sel = (i == g->options_cursor);
-            if (sel) bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 58, y - 3, 204, 15, 35, 115, 210, 190);
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 68, y, rows[i], sel ? 255 : 210, 240, sel ? 120 : 230);
+            if (sel) bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, y - 3, 232, 15, 35, 115, 210, 190);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, y, rows[i], sel ? 255 : 210, 240, sel ? 120 : 230);
         }
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, 190, "UP/DOWN MOVE  L/R/A CHANGE  C BACK", 170, 230, 255);
         return;
     }
 
@@ -1880,11 +1942,9 @@ void bt_game_render(bt_game *g) {
             uint8_t b = (hi < g->hp) ? 85 : 50;
             bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 4 + hi * 8, 5, 6, 8, r, gg, b, 240);
         }
-        float gdx = g->goal_x - g->px, gdz = g->goal_z - g->pz;
-        int gdist = (int)(sqrtf(gdx * gdx + gdz * gdz) * 0.1f);
-        snprintf(hud, sizeof(hud), "%-11s x%u %d/%d %06u G:%dm",
+        snprintf(hud, sizeof(hud), "%-12s x%u  %2d/%-2d  %06u",
                  lev ? lev->display_name : "", g->save.lives,
-                 g->coins_collected, g->coin_count, g->save.score, gdist);
+                 g->coins_collected, g->coin_count, g->save.score);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 5, hud, 255, 245, 160);
     }
     if (g->paused) {
