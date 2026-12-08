@@ -1,5 +1,6 @@
 #include "bt_font.h"
 #include <ctype.h>
+#include <stddef.h>
 
 /* Compact 5x7 uppercase + digits + punctuation bitmap font (5 columns x 7 rows) */
 static const uint8_t *glyph_5x7(char ch) {

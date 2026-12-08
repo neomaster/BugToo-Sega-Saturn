@@ -39,6 +39,7 @@ static int test_key_button(void) {
         { 'V',   BT_PAD_X },
         { 'B',   BT_PAD_Y },
         { 'N',   BT_PAD_Z },
+        { 0x10u, BT_PAD_Z },
         { 'Q',   BT_PAD_L },
         { 'E',   BT_PAD_R }
     };
@@ -68,6 +69,7 @@ static int test_map_xinput(void) {
         { 0x0004u, BT_PAD_LEFT },
         { 0x0008u, BT_PAD_RIGHT },
         { 0x0010u, BT_PAD_START },
+        { 0x0020u, BT_PAD_Z },
         { 0x0100u, BT_PAD_L },
         { 0x0200u, BT_PAD_R },
         { 0x1000u, BT_PAD_B },
@@ -187,6 +189,7 @@ static int test_map_winmm(void) {
         { 0x08u, BT_PAD_X },
         { 0x10u, BT_PAD_L },
         { 0x20u, BT_PAD_R },
+        { 0x40u, BT_PAD_Z },
         { 0x80u, BT_PAD_START }
     };
     for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); ++i) {

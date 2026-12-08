@@ -94,21 +94,21 @@ static const bt_avi_entry k_avis[BT_AVI_COUNT] = {
 };
 
 static const bt_world_def k_worlds[BT_WORLD_COUNT] = {
-    { BT_WORLD_RUINS,    "Ancient Ruins", 40, 3, {  1,  2,  3,  5 } },
     { BT_WORLD_HAUNTED,  "Haunted House", 41, 8, { 10, 11, 12, 57 } },
+    { BT_WORLD_RUINS,    "Ancient Ruins", 40, 3, {  1,  2,  3,  5 } },
+    { BT_WORLD_SPACE,    "Outer Space",   42, 5, { 15, 19, 17,  7 } },
     { BT_WORLD_KARNIVAL, "Karnival",      43, 1, { 27, 28, 29, 30 } },
     { BT_WORLD_WATER,    "Water Spa",     44, 4, { 34, 35, 51, 58 } },
-    { BT_WORLD_SPACE,    "Outer Space",   42, 5, { 15, 19, 17,  7 } },
     { BT_WORLD_PSYCH,    "Psych World",   45, 2, { 47, 48, 59, 60 } }
 };
 
 static const int k_campaign[BT_CAMPAIGN_STAGES] = {
-     1,  2,  3,  5,  /* Ancient Ruins */
-    10, 11, 12, 57,  /* Haunted House */
-    27, 28, 29, 30,  /* Karnival */
-    34, 35, 51, 58,  /* Water Spa */
-    15, 19, 17,  7,  /* Outer Space */
-    47, 48, 59, 60   /* Psych World */
+    10, 11, 12, 57,  /* Haunted House (Weevil Dead 2) */
+     1,  2,  3,  5,  /* Ancient Ruins (Lawrence of Arachnia) */
+    15, 19, 17,  7,  /* Outer Space (Antennae Day 4) */
+    27, 28, 29, 30,  /* Karnival (Flee Wee's) */
+    34, 35, 51, 58,  /* Water Spa (Swatterworld) */
+    47, 48, 59, 60   /* Psych World (Cicada Night Fever) */
 };
 
 static int ci_eq(const char *a, const char *b) {

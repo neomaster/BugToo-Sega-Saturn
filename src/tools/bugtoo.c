@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <direct.h>
 #endif
 
@@ -229,7 +230,36 @@ static void present_window(HWND hwnd, win_ctx *wc) {
 
     RECT rc;
     GetClientRect(hwnd, &rc);
+    int cw = rc.right - rc.left;
+    int ch = rc.bottom - rc.top;
+    if (cw <= 0 || ch <= 0) return;
+
+    int dst_x = 0, dst_y = 0, dst_w = cw, dst_h = ch;
+    if (cw * 3 > ch * 4) {
+        dst_h = ch;
+        dst_w = (ch * 4) / 3;
+        dst_x = (cw - dst_w) / 2;
+    } else if (cw * 3 < ch * 4) {
+        dst_w = cw;
+        dst_h = (cw * 3) / 4;
+        dst_y = (ch - dst_h) / 2;
+    }
+
     HDC hdc = GetDC(hwnd);
+    HBRUSH black = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    if (dst_x > 0) {
+        RECT left_bar  = { 0, 0, dst_x, ch };
+        RECT right_bar = { dst_x + dst_w, 0, cw, ch };
+        FillRect(hdc, &left_bar, black);
+        FillRect(hdc, &right_bar, black);
+    }
+    if (dst_y > 0) {
+        RECT top_bar = { 0, 0, cw, dst_y };
+        RECT bot_bar = { 0, dst_y + dst_h, cw, ch };
+        FillRect(hdc, &top_bar, black);
+        FillRect(hdc, &bot_bar, black);
+    }
+
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -239,7 +269,7 @@ static void present_window(HWND hwnd, win_ctx *wc) {
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
     SetStretchBltMode(hdc, COLORONCOLOR);
-    StretchDIBits(hdc, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+    StretchDIBits(hdc, dst_x, dst_y, dst_w, dst_h,
                   0, 0, (int)wc->up_w, (int)wc->up_h,
                   wc->bgra, &bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(hwnd, hdc);
@@ -454,6 +484,7 @@ int main(int argc, char **argv) {
     SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)&wc);
     bt_host_input_init(hwnd);
 
+    timeBeginPeriod(1);
     LARGE_INTEGER freq, t_prev, t_now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t_prev);
@@ -485,6 +516,7 @@ int main(int argc, char **argv) {
         }
         QueryPerformanceCounter(&t_prev);
     }
+    timeEndPeriod(1);
 
     bt_host_input_shutdown();
     free(wc.up_rgba);

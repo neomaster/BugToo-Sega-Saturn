@@ -144,7 +144,7 @@ uint32_t bt_host_input_key_button(unsigned vk) {
         case 0x0Du:           return BT_PAD_START;
         case 'V':             return BT_PAD_X;
         case 'B':             return BT_PAD_Y;
-        case 'N':             return BT_PAD_Z;
+        case 'N': case 0x10u: return BT_PAD_Z; /* N / Shift -> Run */
         case 'Q':             return BT_PAD_L;
         case 'E':             return BT_PAD_R;
         default:              return 0u;
@@ -159,6 +159,7 @@ uint32_t bt_host_input_map_xinput(uint16_t buttons, uint8_t lt, uint8_t rt,
     if ((buttons & 0x0004u) || lx < -12000) out |= BT_PAD_LEFT;
     if ((buttons & 0x0008u) || lx >  12000) out |= BT_PAD_RIGHT;
     if (buttons & 0x0010u) out |= BT_PAD_START;
+    if (buttons & 0x0020u) out |= BT_PAD_Z; /* Xbox Back/View -> Run (Saturn Z) */
     if (buttons & 0x1000u) out |= BT_PAD_B; /* Xbox A -> Jump (Saturn B) */
     if (buttons & 0x2000u) out |= BT_PAD_C; /* Xbox B -> C */
     if (buttons & 0x4000u) out |= BT_PAD_A; /* Xbox X -> Attack (Saturn A) */
@@ -194,6 +195,7 @@ uint32_t bt_host_input_map_winmm(uint32_t buttons, uint32_t pov,
     if (buttons & 0x08u) out |= BT_PAD_X;
     if (buttons & 0x10u) out |= BT_PAD_L;
     if (buttons & 0x20u) out |= BT_PAD_R;
+    if (buttons & 0x40u) out |= BT_PAD_Z;
     if (buttons & 0x80u) out |= BT_PAD_START;
     return out;
 }
@@ -591,7 +593,7 @@ uint32_t bt_host_input_keyboard_buttons(void) {
         0x26u, 0x28u, 0x25u, 0x27u,
         'W', 'S', 'A', 'D',
         'Z', 'X', 'C', 0x20u, 0x0Du,
-        'V', 'B', 'N', 'Q', 'E'
+        'V', 'B', 'N', 0x10u, 'Q', 'E'
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
         if ((GetAsyncKeyState((int)keys[i]) & 0x8000) != 0) {

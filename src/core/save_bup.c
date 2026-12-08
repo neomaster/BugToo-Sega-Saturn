@@ -22,7 +22,7 @@ void bt_save_defaults(bt_save_data *s) {
     s->current_campaign_idx = 0u;
     s->completed_mask = 0u;
     s->hero = 0u;
-    s->lives = 5u;
+    s->lives = 3u;
     s->score = 0u;
     s->coins = 0u;
     s->checksum = compute_checksum(s);
