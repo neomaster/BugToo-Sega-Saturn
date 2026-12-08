@@ -262,3 +262,18 @@
   - Adicionado **Windows Raw Input + `hid.dll`** (`WM_INPUT` + *hot-plug* `WM_INPUT_DEVICE_CHANGE`), ignorando dispositivos XInput (`IG_`) para evitar duplicidade com `XInputGetState` e mantendo fallback WinMM (`joyGetPosEx`).
   - Perfis automáticos por `VID/PID` (`bt_host_input_hid_profile` / `bt_host_input_map_hid`): **Sony DualShock 4 / DualSense (`0x054C`)**, **Nintendo Switch Pro / Joy-Con / NSO (`0x057E`)** e **HID genérico (8BitDo / Logitech / USB HID)**, com *hat switch* 8 direções (`0..7` e `1..8`), gatilhos analógicos e *deadzone* de 25% normalizada.
   - Build MSVC `/MT /W4 /WX` **0 warnings** e **15/15 CTest** aprovados em `4,19 s` (incluindo `test_map_hid` em `test_host_input`).
+
+---
+
+## §19 — Sprint 9: Paridade Saturn 30 Hz, TM1 16-bit Real, Controles Originais & Ordem Weevil Dead 2
+
+- **Decoder Duck TrueMotion 1 (TM1) 16-bit RGB555 Real (commits `5da15c2`, `1c23b5c`, `src/core/duck_avi.c`, `src/core/game_state.c`, `tests/test_duck_avi.c`)**:
+  - Substituído o stub de `decode_tm1_frame` pelo decoder TM1 16-bit RGB555 real utilizando o *codebook* de 808 bytes extraído de `DUCKPLAY.BFF`, decodificação de blocos 4×4 via `mb_change_bits` e *blit* direto de `avi.rgba` com stride `BT_FB_W` em `BT_MODE_FMV`.
+  - Validado em `tests/test_duck_avi.c` com **0 pixels divergentes** em relação à captura de referência `intro2_ref_f21.png` do Saturn real, promovendo `Imagem` de `FMV DUCK TM1 + 0x0062 DK3 AVI` para **validado** em `docs/coverage.md`.
+- **Ordem de Campanha, Vidas, Controles & Apresentação Saturn (commit `496ecd0`, `src/core/level_catalog.c`, `src/core/save_bup.c`, `src/platform/host_input.c`, `src/tools/bugtoo.c`, `tests/test_host_input.c`)**:
+  - Reordenada a campanha em `k_campaign` / `k_worlds` para a sequência original do Saturn iniciando em **Weevil Dead 2** (`HAUNT` → `DESERT` → `SPACE` → `KARNIVAL` → `WATER` → `PSYCH`), e restaurado o padrão de **3 vidas** em `save_bup.c`.
+  - Alinhado o mapeamento de controles Saturn (`C`=Jump, `Z`=Run, `L/R`=Crouch, `A/B`=Spit, `START`=Pause) em `host_input.c` + `test_host_input.c`, e adicionado *letterboxing* **4:3** com *frame pacing* **60 Hz** em `bugtoo.c`.
+- **Paridade de Física 30 Hz, Entidades & Autoplay (commits `608fb09`, `5aa2797`, merge `33b4343`, `src/core/game_state.h/.c`, `tests/test_game_state.c`)**:
+  - Ajustada a física em `step_playing` para paridade Saturn **30 Hz** (spit/float/crouch), spawn em `DESERT1`, limites de entidades **512/128/256**, renderização FMV/menu e navegação de *autoplay* compatível tanto com `HAUNTED 1` (fase 1 do Saturn) quanto com `DESERT 1`.
+- **Verificação Pós-Edição Final (commit `33b4343`)**:
+  - Build MSVC `/MT /W4 /WX` **0 warnings**; **15/15 CTest** aprovados; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` aprovado.
