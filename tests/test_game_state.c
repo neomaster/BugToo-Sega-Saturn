@@ -122,7 +122,7 @@ int main(void) {
             pcam.pitch = -0.22f;
             pcam.fov = 220.0f;
             pcam.wireframe = 0;
-            pcam.cam_x = g->px - sinf(g->cam_yaw) * 230.0f;
+            pcam.cam_x = g->px + sinf(g->cam_yaw) * 230.0f;
             pcam.cam_y = g->py + 105.0f;
             pcam.cam_z = g->pz - cosf(g->cam_yaw) * 230.0f;
             float hsx = 0.0f, hsy = 0.0f, hd = 0.0f;
@@ -132,7 +132,7 @@ int main(void) {
                     g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] > hd + 2.0f) {
                     /* Default camera was occluded; verify fallback camera made hero closer */
                     pcam.pitch = -0.36f;
-                    pcam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
+                    pcam.cam_x = g->px + sinf(g->cam_yaw) * 135.0f;
                     pcam.cam_y = g->py + 148.0f;
                     pcam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
                     if (!bt_bmap_project(&pcam, BT_FB_W, BT_FB_H, g->px, g->py + 28.0f, g->pz, &hsx, &hsy, &hd)) {
@@ -186,11 +186,12 @@ int main(void) {
     /* 3-Hero speed & SuperFly hover-glide check */
     g->save.hero = 0u; /* BUG */
     bt_game_step(g, BT_PAD_RIGHT);
-    float bug_vx = g->vx;
+    float bug_spd2 = g->vx * g->vx + g->vz * g->vz;
     g->save.hero = 1u; /* MAGGOT DOG */
     bt_game_step(g, BT_PAD_RIGHT);
-    if (g->vx <= bug_vx + 0.5f) {
-        fprintf(stderr, "Maggot Dog rush speed mismatch (bug=%.2f md=%.2f)\n", bug_vx, g->vx);
+    float md_spd2 = g->vx * g->vx + g->vz * g->vz;
+    if (md_spd2 <= bug_spd2 + 2.0f) {
+        fprintf(stderr, "Maggot Dog rush speed mismatch (bug2=%.2f md2=%.2f)\n", bug_spd2, md_spd2);
         return 1;
     }
     g->save.hero = 2u; /* SUPERFLY */

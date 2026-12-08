@@ -333,14 +333,41 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
         E->vx = 1.8f; E->vz = 0.0f; E->hp = 5; E->alive = 1; E->is_boss = 1;
     }
 
-    /* Angle camera slightly toward the goal/path ahead when goal is laterally offset */
+    /* If hero spawned far from all collectibles/enemies (e.g. SPACE 1 edge), snap to earliest coin/enemy on valid floor */
+    if (g->coin_count > 0 || g->enemy_count > 0) {
+        float min_d2 = 1e18f;
+        for (int i = 0; i < g->coin_count; ++i) {
+            float dx = g->coins[i].x - g->px, dz = g->coins[i].z - g->pz;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < min_d2) min_d2 = d2;
+        }
+        for (int i = 0; i < g->enemy_count; ++i) {
+            float dx = g->enemies[i].x - g->px, dz = g->enemies[i].z - g->pz;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < min_d2) min_d2 = d2;
+        }
+        if (min_d2 > 750.0f * 750.0f && g->bmap.valid) {
+            float best_x = 1e9f;
+            for (int i = 0; i < g->coin_count; ++i) {
+                float fy_c = 0.0f;
+                if (g->coins[i].x < best_x &&
+                    bt_bmap_floor_y(&g->bmap, g->coins[i].x, g->coins[i].z, g->coins[i].y + 96.0f, &fy_c)) {
+                    best_x = g->coins[i].x;
+                    g->px = g->coins[i].x;
+                    g->py = fy_c;
+                    g->pz = g->coins[i].z;
+                    g->spawn_x = g->px; g->spawn_y = g->py; g->spawn_z = g->pz;
+                }
+            }
+        }
+    }
+
+    /* Orient camera down the stage progression vector toward goal/coins:
+     * camera forward is (-sin(yaw), cos(yaw)), so yaw = atan2(-gdx, gdz). */
     float gdx = g->goal_x - g->px;
     float gdz = g->goal_z - g->pz;
     if (gdx * gdx + gdz * gdz > 64.0f * 64.0f) {
-        float ang = atan2f(gdx, gdz) * 0.35f;
-        if (ang >  0.55f) ang =  0.55f;
-        if (ang < -0.55f) ang = -0.55f;
-        g->cam_yaw = ang;
+        g->cam_yaw = atan2f(-gdx, gdz) + 0.25f;
     }
 }
 
@@ -677,10 +704,17 @@ static void step_playing(bt_game *g) {
     if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.045f;
 
     float cy = cosf(g->cam_yaw), sy = sinf(g->cam_yaw);
-    g->vx = (ix * cy - iz * sy) * move_speed;
-    g->vz = (ix * sy + iz * cy) * move_speed;
-    if (ix < -0.1f) g->flip_x = 1;
-    else if (ix > 0.1f) g->flip_x = 0;
+    if (g->autoplay) {
+        g->vx = ix * move_speed;
+        g->vz = iz * move_speed;
+        if (g->vx < -0.1f) g->flip_x = 1;
+        else if (g->vx > 0.1f) g->flip_x = 0;
+    } else {
+        g->vx = (ix * cy - iz * sy) * move_speed;
+        g->vz = (ix * sy + iz * cy) * move_speed;
+        if (ix < -0.1f) g->flip_x = 1;
+        else if (ix > 0.1f) g->flip_x = 0;
+    }
 
     if (g->on_ground) {
         g->coyote_timer = 7;
@@ -1402,7 +1436,7 @@ void bt_game_render(bt_game *g) {
     cam.pitch = -0.22f;
     cam.fov = 220.0f;
     cam.wireframe = g->wireframe;
-    cam.cam_x = g->px - sinf(g->cam_yaw) * 230.0f;
+    cam.cam_x = g->px + sinf(g->cam_yaw) * 230.0f;
     cam.cam_y = g->py + 105.0f;
     cam.cam_z = g->pz - cosf(g->cam_yaw) * 230.0f;
 
@@ -1421,7 +1455,7 @@ void bt_game_render(bt_game *g) {
         if (need_pull) {
             /* Pull camera closer & higher when foreground geometry occludes the hero */
             cam.pitch = -0.36f;
-            cam.cam_x = g->px - sinf(g->cam_yaw) * 135.0f;
+            cam.cam_x = g->px + sinf(g->cam_yaw) * 135.0f;
             cam.cam_y = g->py + 140.0f;
             cam.cam_z = g->pz - cosf(g->cam_yaw) * 135.0f;
             render_stage_background(g);
@@ -1432,7 +1466,7 @@ void bt_game_render(bt_game *g) {
                 if (hx >= 0 && hx < (int)BT_FB_W && hy >= 0 && hy < (int)BT_FB_H &&
                     g->zbuf[(size_t)hy * BT_FB_W + (size_t)hx] < hdepth - 12.0f) {
                     cam.pitch = -0.46f;
-                    cam.cam_x = g->px - sinf(g->cam_yaw) * 90.0f;
+                    cam.cam_x = g->px + sinf(g->cam_yaw) * 90.0f;
                     cam.cam_y = g->py + 115.0f;
                     cam.cam_z = g->pz - cosf(g->cam_yaw) * 90.0f;
                     render_stage_background(g);
@@ -1580,9 +1614,11 @@ void bt_game_render(bt_game *g) {
             uint8_t b = (hi < g->hp) ? 85 : 50;
             bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 4 + hi * 8, 5, 6, 8, r, gg, b, 240);
         }
-        snprintf(hud, sizeof(hud), "%-12s  x%u   %d/%d  %06u",
+        float gdx = g->goal_x - g->px, gdz = g->goal_z - g->pz;
+        int gdist = (int)(sqrtf(gdx * gdx + gdz * gdz) * 0.1f);
+        snprintf(hud, sizeof(hud), "%-11s x%u %d/%d %06u G:%dm",
                  lev ? lev->display_name : "", g->save.lives,
-                 g->coins_collected, g->coin_count, g->save.score);
+                 g->coins_collected, g->coin_count, g->save.score, gdist);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 5, hud, 255, 245, 160);
     }
     if (g->paused) {
