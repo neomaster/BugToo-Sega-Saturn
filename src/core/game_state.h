@@ -52,12 +52,14 @@ typedef struct {
 
 typedef void (*bt_audio_cb)(const bt_audio_cmd *cmd, void *user);
 
-#define BT_MAX_COINS      64
-#define BT_MAX_ENEMIES    32
+#define BT_MAX_COINS      512
+#define BT_MAX_ENEMIES    128
 #define BT_MAX_ACTR_PACKS 48
+#define BT_MAX_HERO_PACKS 16
 #define BT_MAX_3DD_MODELS 32
-#define BT_MAX_3DD_INSTS  96
-#define BT_MAX_PROPS      32
+#define BT_MAX_3DD_INSTS  256
+#define BT_MAX_PROPS      128
+#define BT_MAX_SPITS      8
 
 typedef struct {
     float x, y, z;
@@ -92,6 +94,13 @@ typedef struct {
     int triggered;
     int vm_idx;
 } bt_stage_prop;
+
+typedef struct {
+    float x, y, z;
+    float vx, vy, vz;
+    int timer;
+    int active;
+} bt_spit;
 
 typedef struct {
     cdimage *cd;
@@ -136,6 +145,8 @@ typedef struct {
     bt_back_set back;
     bt_bmap bmap;
     bt_sprite_pack hero_spr;
+    bt_sprite_pack hero_packs[BT_MAX_HERO_PACKS];
+    int hero_pack_count;
     bt_sprite_pack actr_bank[BT_MAX_ACTR_PACKS];
     int actr_count;
     bt_model_3dd model_bank[BT_MAX_3DD_MODELS];
@@ -164,7 +175,13 @@ typedef struct {
     float vx, vy, vz;
     float facing_yaw;
     float cam_yaw;
+    float cam_x, cam_y, cam_z;
+    int cam_init;
     int on_ground;
+    int crouching;
+    int floating;
+    int air_c_presses;
+    int jump_from_c;
     int coyote_timer;
     int jump_buf;
     int air_bounce_used;
@@ -172,6 +189,7 @@ typedef struct {
     int hp;
     int invuln_timer;
     int attack_timer;
+    bt_spit spits[BT_MAX_SPITS];
     uint32_t anim_tick;
     int paused;
     int pause_cursor;
