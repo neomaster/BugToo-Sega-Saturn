@@ -1422,30 +1422,8 @@ void bt_game_render(bt_game *g) {
     static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
 
     if (g->mode == BT_MODE_FMV && g->avi.rgba) {
-        for (size_t i = 0; i < (size_t)BT_FB_W * BT_FB_H; ++i) {
-            g->fb[i * 4u + 0u] = 0u;
-            g->fb[i * 4u + 1u] = 0u;
-            g->fb[i * 4u + 2u] = 0u;
-            g->fb[i * 4u + 3u] = 255u;
-        }
-        int aw = (int)g->avi.width;
-        int ah = (int)g->avi.height;
-        int ox = ((int)BT_FB_W - aw) / 2;
-        int oy = ((int)BT_FB_H - ah) / 2;
-        for (int y = 0; y < ah; ++y) {
-            int dy = oy + y;
-            if (dy < 0 || dy >= (int)BT_FB_H) continue;
-            for (int x = 0; x < aw; ++x) {
-                int dx = ox + x;
-                if (dx < 0 || dx >= (int)BT_FB_W) continue;
-                const uint8_t *src = g->avi.rgba + ((size_t)y * (size_t)aw + (size_t)x) * 4u;
-                uint8_t *dst = g->fb + ((size_t)dy * BT_FB_W + (size_t)dx) * 4u;
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255u;
-            }
-        }
+        /* bt_duck_avi_step already centers the decoded frame into avi.rgba at BT_FB_W x BT_FB_H */
+        memcpy(g->fb, g->avi.rgba, sizeof(g->fb));
         return;
     }
 
