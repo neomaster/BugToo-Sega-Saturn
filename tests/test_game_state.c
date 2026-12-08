@@ -1,5 +1,6 @@
 #include "core/cdimage.h"
 #include "core/game_state.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -51,6 +52,10 @@ int main(void) {
     const char *sav = "test_gs_sav.bin";
     remove(sav);
     if (bt_game_init(g, &cd, sav, spy_audio_cb, &spy) != 0) return 1;
+    if (g->save_notice_timer <= 0) {
+        fprintf(stderr, "Expected save_notice_timer > 0 on new save creation\n");
+        return 1;
+    }
     if (!g->duck_tables.from_duckplay) {
         fprintf(stderr, "DUCKPLAY tables were not loaded during init\n");
         return 1;
@@ -72,7 +77,7 @@ int main(void) {
         return 1;
     }
 
-    /* Full autoplay boot from LEGALS -> INTRO2 -> TITLE -> RUINS -> DESERT1 -> CLEAR */
+    /* Full autoplay boot from LEGALS -> INTRO2 -> TITLE -> HAUNTSEL -> CLEAR */
     if (bt_game_load_level(g, 70) != 0) return 1;
     g->autoplay = 1;
     unsigned max_vm_ops = 0u;
@@ -286,7 +291,7 @@ int main(void) {
     }
     g->fly_cheat = 0;
 
-    /* TITLE (PRESS START -> MAIN MENU -> SELECT HERO) -> WORLDSEL -> OPTIONS navigation */
+    /* TITLE (PRESS START -> 2-item MAIN MENU -> 1P/2P -> SELECT HERO) & OPTIONS -> WORLDSEL */
     g->title_cursor = 0;
     g->options_cursor = 0;
     if (bt_game_load_level(g, 18) != 0 || g->mode != BT_MODE_TITLE || g->title_stage != 0) {
@@ -304,40 +309,7 @@ int main(void) {
         fprintf(stderr, "TITLE PRESS START did not enter main menu (stage=%d)\n", g->title_stage);
         return 1;
     }
-    bt_game_step(g, BT_PAD_RIGHT); /* cursor 0 (START GAME) -> 1 (WORLD SELECT) */
-    bt_game_step(g, BT_PAD_A);
-    if (g->mode != BT_MODE_WORLDSEL) {
-        fprintf(stderr, "TITLE -> WORLDSEL failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
-        return 1;
-    }
-    bt_game_step(g, BT_PAD_DOWN);
-    bt_game_step(g, BT_PAD_RIGHT);
-    bt_game_render(g);
-    if (!frame_has_nonblack(g->fb)) {
-        fprintf(stderr, "WORLDSEL rendered blank\n");
-        return 1;
-    }
-    bt_game_step(g, BT_PAD_C);
-    if (g->mode != BT_MODE_TITLE || g->title_stage != 1) {
-        fprintf(stderr, "WORLDSEL -> TITLE back failed (mode=%d stage=%d)\n", (int)g->mode, g->title_stage);
-        return 1;
-    }
-
-    bt_game_step(g, BT_PAD_LEFT);  /* cursor 1 -> 0 (START GAME) */
-    bt_game_step(g, 0u);
-    bt_game_step(g, BT_PAD_A);     /* enter SELECT HERO (title_stage=2) */
-    if (g->title_stage != 2) {
-        fprintf(stderr, "TITLE START GAME did not enter SELECT HERO (stage=%d)\n", g->title_stage);
-        return 1;
-    }
-    bt_game_render(g);
-    bt_game_step(g, BT_PAD_C);     /* back to MAIN MENU */
-    if (g->title_stage != 1) {
-        fprintf(stderr, "SELECT HERO -> MAIN MENU back failed (stage=%d)\n", g->title_stage);
-        return 1;
-    }
-
-    bt_game_step(g, BT_PAD_DOWN);  /* cursor 0 -> 2 (OPTIONS) */
+    bt_game_step(g, BT_PAD_DOWN);  /* cursor 0 (START GAME) -> 1 (OPTIONS) */
     bt_game_step(g, BT_PAD_A);
     if (g->mode != BT_MODE_OPTIONS) {
         fprintf(stderr, "TITLE -> OPTIONS failed (mode=%d cursor=%d)\n", (int)g->mode, g->title_cursor);
@@ -360,18 +332,56 @@ int main(void) {
                 g->music_on, g->sfx_on, g->stereo_on, g->volume);
         return 1;
     }
-    bt_game_step(g, BT_PAD_C);
-    if (g->mode != BT_MODE_TITLE) {
-        fprintf(stderr, "OPTIONS -> TITLE back failed\n");
+    bt_game_step(g, BT_PAD_DOWN);    /* row 4: WORLD SELECT */
+    bt_game_step(g, BT_PAD_A);
+    if (g->mode != BT_MODE_WORLDSEL) {
+        fprintf(stderr, "OPTIONS -> WORLDSEL failed (mode=%d cursor=%d)\n", (int)g->mode, g->options_cursor);
         return 1;
     }
-    /* Verify sfx_on == 0 gates play_sfx (no SFX emitted when entering SELECT HERO) */
+    bt_game_step(g, BT_PAD_DOWN);
+    bt_game_step(g, BT_PAD_RIGHT);
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) {
+        fprintf(stderr, "WORLDSEL rendered blank\n");
+        return 1;
+    }
+    bt_game_step(g, BT_PAD_C);
+    if (g->mode != BT_MODE_TITLE || g->title_stage != 1) {
+        fprintf(stderr, "WORLDSEL -> TITLE back failed (mode=%d stage=%d)\n", (int)g->mode, g->title_stage);
+        return 1;
+    }
+
+    g->title_cursor = 0;           /* START GAME */
+    bt_game_step(g, 0u);
+    /* Verify sfx_on == 0 gates play_sfx (no SFX emitted when entering 1P/2P) */
     int sfx_before = spy.sfx_calls;
-    g->title_cursor = 0;
-    bt_game_step(g, BT_PAD_A);
-    bt_game_step(g, 0u);          /* release A edge before subsequent tests */
+    bt_game_step(g, BT_PAD_A);     /* enter 1P / 2P (title_stage=2) */
+    if (g->title_stage != 2) {
+        fprintf(stderr, "TITLE START GAME did not enter 1P/2P (stage=%d)\n", g->title_stage);
+        return 1;
+    }
     if (spy.sfx_calls != sfx_before) {
         fprintf(stderr, "sfx_on=0 did not gate play_sfx (before=%d after=%d)\n", sfx_before, spy.sfx_calls);
+        return 1;
+    }
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_RIGHT); /* toggle 1P -> 2P */
+    if (g->player_count != 2) {
+        fprintf(stderr, "1P/2P toggle failed (player_count=%d)\n", g->player_count);
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, BT_PAD_A);     /* enter SELECT HERO (title_stage=3) */
+    if (g->title_stage != 3) {
+        fprintf(stderr, "1P/2P did not enter SELECT HERO (stage=%d)\n", g->title_stage);
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, BT_PAD_C);     /* back to 1P/2P */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_C);     /* back to MAIN MENU */
+    if (g->title_stage != 1) {
+        fprintf(stderr, "SELECT HERO -> MAIN MENU back failed (stage=%d)\n", g->title_stage);
         return 1;
     }
     g->music_on = 1;
@@ -613,15 +623,15 @@ int main(void) {
         return 1;
     }
 
-    /* Physics parity: 60f walk (30f right + 30f left) ~= 180 u */
+    /* Physics parity: 40f walk (20f left + 20f right, staying clear of room walls) ~= 120 u */
     bt_game_step(g, 0u);
     float x0 = g->px;
-    for (int f = 0; f < 30; ++f) bt_game_step(g, BT_PAD_RIGHT);
+    for (int f = 0; f < 20; ++f) bt_game_step(g, BT_PAD_LEFT);
     float x1 = g->px;
-    for (int f = 0; f < 30; ++f) bt_game_step(g, BT_PAD_LEFT);
-    float walk_dist = (x1 - x0) + (x1 - g->px);
-    if (walk_dist < 175.0f || walk_dist > 185.0f) {
-        fprintf(stderr, "60f walk parity failed: dist=%.2f (expected ~180.0)\n", walk_dist);
+    for (int f = 0; f < 20; ++f) bt_game_step(g, BT_PAD_RIGHT);
+    float walk_dist = (x0 - x1) + (g->px - x1);
+    if (walk_dist < 116.0f || walk_dist > 124.0f) {
+        fprintf(stderr, "40f walk parity failed: dist=%.2f (expected ~120.0)\n", walk_dist);
         return 1;
     }
 
@@ -669,6 +679,47 @@ int main(void) {
     bt_game_step(g, BT_PAD_START);
     if (g->paused) {
         fprintf(stderr, "Interactive unpause failed\n");
+        return 1;
+    }
+
+    /* Pause code LAZYWEASEL test (L, A, Z, Y, W, E, A, S, E, L) -> completes stage */
+    unsigned cleared_before_code = g->stages_cleared;
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START);
+    if (!g->paused) {
+        fprintf(stderr, "Pause for LAZYWEASEL failed\n");
+        return 1;
+    }
+    static const uint32_t k_lazyweasel[10] = {
+        BT_PAD_L, BT_PAD_A, BT_PAD_Z, BT_PAD_Y, BT_PAD_LEFT,
+        BT_PAD_RIGHT, BT_PAD_A, BT_PAD_DOWN, BT_PAD_RIGHT, BT_PAD_L
+    };
+    for (int ci = 0; ci < 10; ++ci) {
+        bt_game_step(g, 0u);
+        bt_game_step(g, k_lazyweasel[ci]);
+    }
+    if (g->paused || g->stages_cleared != cleared_before_code + 1u) {
+        fprintf(stderr, "LAZYWEASEL pause code failed (paused=%d cleared=%u->%u)\n",
+                g->paused, cleared_before_code, g->stages_cleared);
+        return 1;
+    }
+
+    /* DESERT1 autoplay navigation check (must steer around x=2368 wall without getting stuck) */
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    bt_game_step(g, BT_PAD_A); /* exit LOADING */
+    g->autoplay = 1;
+    float d1_start_z = g->pz;
+    float max_z_delta = 0.0f;
+    for (int f = 0; f < 180; ++f) {
+        bt_game_step(g, 0u);
+        float dz = fabsf(g->pz - d1_start_z);
+        if (dz > max_z_delta) max_z_delta = dz;
+        if (g->stages_cleared > cleared_before_code + 1u) break;
+    }
+    g->autoplay = 0;
+    if (max_z_delta < 40.0f) {
+        fprintf(stderr, "DESERT1 autoplay stuck on wall (max_z_delta=%.1f pos=%.1f,%.1f,%.1f)\n",
+                max_z_delta, g->px, g->py, g->pz);
         return 1;
     }
 

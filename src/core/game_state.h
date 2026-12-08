@@ -121,11 +121,18 @@ typedef struct {
     int wireframe;
     int show_hud;
     int autoplay;
+    int auto_steer_dir;
+    int auto_steer_timer;
+    int auto_stuck_frames;
+    float auto_last_x;
+    float auto_last_z;
     int fly_cheat;
 
     /* Menus & Cheat Screen (0.BIN FUN_060146c8) */
-    int title_stage; /* 0 = PRESS START, 1 = MAIN MENU, 2 = SELECT HERO */
+    int title_stage; /* 0 = PRESS START, 1 = MAIN MENU, 2 = 1P/2P, 3 = SELECT HERO */
     int title_cursor;
+    int player_count; /* 1 = 1 PLAYER, 2 = 2 PLAYERS */
+    int save_notice_timer;
     int world_cursor;
     int stage_in_world_cursor;
     int options_cursor;
@@ -200,6 +207,8 @@ typedef struct {
     uint32_t anim_tick;
     int paused;
     int pause_cursor;
+    char pause_code_buf[16];
+    int pause_code_len;
     int continue_level_id;
     int continue_cursor;
     float goal_x, goal_y, goal_z;
