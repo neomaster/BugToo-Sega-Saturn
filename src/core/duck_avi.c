@@ -186,75 +186,327 @@ dk3_done:
     return frames;
 }
 
+/* Duck TrueMotion 1 codebook (DUCKPLAY.BFF LBIN @ 0x20974..0x20C9C, 808 bytes) */
+static const uint8_t tm1_cb_raw[808] = {
+    0x08, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x08, 0x10, 0x00, 0x00, 0x00, 0x08,
+    0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x10, 0x00, 0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00,
+    0x00, 0x10, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x08, 0x00, 0x00,
+    0x00, 0x01, 0x06, 0x00, 0x00, 0x00, 0x06, 0x10, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x06, 0x00,
+    0x10, 0x00, 0x06, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x01, 0x06, 0x00, 0x00, 0x10, 0x06, 0x00,
+    0x00, 0x02, 0x06, 0x00, 0x00, 0x20, 0x06, 0x20, 0x10, 0x00, 0x06, 0x00, 0x02, 0x01, 0x06, 0x00,
+    0x20, 0x10, 0x06, 0x02, 0x01, 0x00, 0x06, 0x11, 0x00, 0x00, 0x06, 0x00, 0x20, 0x00, 0x06, 0x00,
+    0x02, 0x00, 0x06, 0x20, 0x00, 0x00, 0x06, 0x01, 0x10, 0x00, 0x06, 0x02, 0x00, 0x00, 0x06, 0x01,
+    0x00, 0x02, 0x06, 0x10, 0x00, 0x20, 0x06, 0x00, 0x01, 0x02, 0x06, 0x10, 0x01, 0x00, 0x06, 0x00,
+    0x10, 0x20, 0x06, 0x10, 0x10, 0x00, 0x06, 0x10, 0x00, 0x01, 0x06, 0x20, 0x00, 0x10, 0x06, 0x02,
+    0x00, 0x01, 0x06, 0x01, 0x01, 0x00, 0x06, 0x01, 0x00, 0x10, 0x06, 0x00, 0x11, 0x00, 0x06, 0x10,
+    0x00, 0x02, 0x06, 0x00, 0x01, 0x10, 0x06, 0x00, 0x00, 0x11, 0x06, 0x10, 0x00, 0x10, 0x06, 0x01,
+    0x00, 0x01, 0x06, 0x00, 0x00, 0x22, 0x06, 0x02, 0x01, 0x01, 0x06, 0x10, 0x20, 0x10, 0x06, 0x01,
+    0x02, 0x01, 0x06, 0x20, 0x10, 0x10, 0x06, 0x01, 0x00, 0x20, 0x06, 0x00, 0x10, 0x01, 0x06, 0x21,
+    0x10, 0x00, 0x06, 0x10, 0x02, 0x01, 0x06, 0x12, 0x01, 0x00, 0x06, 0x01, 0x20, 0x10, 0x06, 0x01,
+    0x02, 0x00, 0x06, 0x10, 0x20, 0x00, 0x06, 0x00, 0x10, 0x02, 0x06, 0x00, 0x01, 0x20, 0x06, 0x00,
+    0x02, 0x21, 0x06, 0x00, 0x02, 0x20, 0x06, 0x00, 0x00, 0x12, 0x06, 0x00, 0x00, 0x21, 0x06, 0x20,
+    0x11, 0x00, 0x06, 0x00, 0x01, 0x01, 0x06, 0x11, 0x10, 0x00, 0x06, 0x00, 0x20, 0x12, 0x06, 0x00,
+    0x20, 0x11, 0x06, 0x20, 0x10, 0x02, 0x06, 0x02, 0x01, 0x20, 0x06, 0x00, 0x22, 0x11, 0x06, 0x00,
+    0x10, 0x10, 0x06, 0x02, 0x11, 0x00, 0x06, 0x00, 0x21, 0x10, 0x06, 0x00, 0x02, 0x03, 0x06, 0x20,
+    0x10, 0x01, 0x06, 0x00, 0x12, 0x01, 0x04, 0x11, 0x00, 0x04, 0x00, 0x22, 0x04, 0x20, 0x00, 0x04,
+    0x01, 0x10, 0x04, 0x02, 0x20, 0x04, 0x00, 0x20, 0x04, 0x02, 0x00, 0x04, 0x10, 0x01, 0x04, 0x00,
+    0x11, 0x04, 0x02, 0x01, 0x04, 0x02, 0x21, 0x04, 0x00, 0x02, 0x04, 0x20, 0x02, 0x04, 0x01, 0x01,
+    0x04, 0x10, 0x10, 0x04, 0x10, 0x02, 0x04, 0x22, 0x00, 0x04, 0x10, 0x00, 0x04, 0x01, 0x00, 0x04,
+    0x21, 0x00, 0x04, 0x12, 0x00, 0x04, 0x00, 0x10, 0x04, 0x20, 0x12, 0x04, 0x01, 0x11, 0x04, 0x00,
+    0x01, 0x04, 0x01, 0x02, 0x04, 0x11, 0x02, 0x04, 0x11, 0x01, 0x04, 0x10, 0x20, 0x04, 0x20, 0x01,
+    0x04, 0x22, 0x11, 0x04, 0x00, 0x12, 0x04, 0x20, 0x10, 0x04, 0x22, 0x01, 0x04, 0x01, 0x20, 0x04,
+    0x00, 0x21, 0x04, 0x10, 0x11, 0x04, 0x21, 0x10, 0x04, 0x10, 0x22, 0x04, 0x02, 0x03, 0x04, 0x12,
+    0x01, 0x04, 0x20, 0x11, 0x04, 0x11, 0x10, 0x04, 0x20, 0x30, 0x04, 0x11, 0x20, 0x04, 0x02, 0x10,
+    0x04, 0x22, 0x10, 0x04, 0x11, 0x11, 0x04, 0x30, 0x20, 0x04, 0x30, 0x00, 0x04, 0x01, 0x22, 0x04,
+    0x01, 0x12, 0x04, 0x02, 0x11, 0x04, 0x03, 0x02, 0x04, 0x03, 0x00, 0x04, 0x10, 0x21, 0x04, 0x12,
+    0x20, 0x04, 0x00, 0x00, 0x04, 0x12, 0x21, 0x04, 0x21, 0x11, 0x04, 0x02, 0x22, 0x04, 0x10, 0x12,
+    0x04, 0x31, 0x00, 0x04, 0x20, 0x20, 0x04, 0x00, 0x03, 0x04, 0x02, 0x02, 0x04, 0x22, 0x20, 0x04,
+    0x01, 0x21, 0x04, 0x21, 0x02, 0x04, 0x21, 0x12, 0x04, 0x11, 0x22, 0x04, 0x00, 0x30, 0x04, 0x12,
+    0x11, 0x04, 0x20, 0x22, 0x04, 0x31, 0x20, 0x04, 0x21, 0x30, 0x04, 0x22, 0x02, 0x04, 0x22, 0x22,
+    0x04, 0x20, 0x31, 0x04, 0x13, 0x02, 0x04, 0x03, 0x10, 0x04, 0x11, 0x12, 0x04, 0x00, 0x13, 0x04,
+    0x21, 0x01, 0x04, 0x12, 0x03, 0x04, 0x13, 0x00, 0x04, 0x13, 0x10, 0x04, 0x02, 0x13, 0x04, 0x30,
+    0x01, 0x04, 0x12, 0x10, 0x04, 0x22, 0x13, 0x04, 0x03, 0x12, 0x04, 0x31, 0x01, 0x04, 0x30, 0x22,
+    0x04, 0x00, 0x31, 0x04, 0x01, 0x31, 0x04, 0x02, 0x23, 0x04, 0x01, 0x30, 0x04, 0x11, 0x21, 0x04,
+    0x22, 0x21, 0x04, 0x01, 0x13, 0x04, 0x10, 0x03, 0x04, 0x22, 0x03, 0x04, 0x30, 0x21, 0x04, 0x21,
+    0x31, 0x04, 0x33, 0x00, 0x04, 0x13, 0x12, 0x04, 0x11, 0x31, 0x04, 0x30, 0x02, 0x04, 0x12, 0x02,
+    0x04, 0x11, 0x13, 0x04, 0x12, 0x22, 0x04, 0x20, 0x32, 0x04, 0x10, 0x13, 0x04, 0x22, 0x31, 0x04,
+    0x21, 0x20, 0x04, 0x01, 0x33, 0x04, 0x33, 0x10, 0x04, 0x20, 0x13, 0x04, 0x31, 0x22, 0x04, 0x13,
+    0x30, 0x04, 0x01, 0x03, 0x04, 0x11, 0x33, 0x04, 0x20, 0x21, 0x04, 0x13, 0x31, 0x04, 0x03, 0x22,
+    0x04, 0x31, 0x02, 0x04, 0x00, 0x24, 0x02, 0x00, 0x02, 0x10, 0x02, 0x20, 0x02, 0x30, 0x02, 0x40,
+    0x02, 0x50, 0x02, 0x60, 0x02, 0x01, 0x02, 0x11, 0x02, 0x21, 0x02, 0x31, 0x02, 0x41, 0x02, 0x51,
+    0x02, 0x61, 0x02, 0x02, 0x02, 0x12, 0x02, 0x22, 0x02, 0x32, 0x02, 0x42, 0x02, 0x52, 0x02, 0x62,
+    0x02, 0x03, 0x02, 0x13, 0x02, 0x23, 0x02, 0x33, 0x02, 0x43, 0x02, 0x53, 0x02, 0x63, 0x02, 0x04,
+    0x02, 0x14, 0x02, 0x24, 0x02, 0x34, 0x02, 0x44, 0x02, 0x54, 0x02, 0x64, 0x02, 0x05, 0x02, 0x15,
+    0x02, 0x25, 0x02, 0x35, 0x02, 0x45, 0x02, 0x55, 0x02, 0x65, 0x02, 0x06, 0x02, 0x16, 0x02, 0x26,
+    0x02, 0x36, 0x02, 0x46, 0x02, 0x56, 0x02, 0x66
+};
+
+typedef struct {
+    uint8_t count;
+    uint8_t pairs[4][2];
+} tm1_cb_entry;
+
+static void tm1_build_cb(tm1_cb_entry cb[256]) {
+    size_t p = 0;
+    for (int i = 0; i < 256; ++i) {
+        uint8_t nibbles = tm1_cb_raw[p++];
+        uint8_t cnt = (uint8_t)(nibbles / 2u);
+        if (cnt > 4u) cnt = 4u;
+        cb[i].count = cnt;
+        size_t nbytes = ((size_t)nibbles + 1u) / 2u;
+        for (uint8_t k = 0; k < cnt; ++k) {
+            uint8_t b = tm1_cb_raw[p + k];
+            cb[i].pairs[k][0] = (uint8_t)(b >> 4);
+            cb[i].pairs[k][1] = (uint8_t)(b & 0x0Fu);
+        }
+        p += nbytes;
+    }
+}
+
+static uint32_t tm1_count_norm_pairs(const tm1_cb_entry cb[256], const uint8_t *buf, uint32_t len) {
+    uint32_t i = 0, total = 0;
+    while (i < len) {
+        uint8_t b = buf[i++];
+        if (b == 0u) {
+            if (i < len) {
+                uint8_t b2 = buf[i++];
+                if (cb[b2].count > 0u) total += (uint32_t)(cb[b2].count - 1u);
+            }
+        } else {
+            total += cb[b].count;
+        }
+    }
+    return total;
+}
+
+typedef struct {
+    const tm1_cb_entry *cb;
+    const uint8_t *buf;
+    uint32_t len;
+    uint32_t pos;
+    uint8_t q_pairs[4][2];
+    uint8_t q_fat[4];
+    uint8_t q_idx;
+    uint8_t q_len;
+} tm1_stream;
+
+static int tm1_refill(tm1_stream *s) {
+    if (s->pos >= s->len) return 0;
+    uint8_t code = s->buf[s->pos++];
+    if (code == 0u) {
+        if (s->pos >= s->len) return 0;
+        uint8_t b2 = s->buf[s->pos++];
+        const tm1_cb_entry *e = &s->cb[b2];
+        s->q_len = e->count;
+        s->q_idx = 0;
+        for (uint8_t k = 0; k < e->count; ++k) {
+            s->q_pairs[k][0] = e->pairs[k][0];
+            s->q_pairs[k][1] = e->pairs[k][1];
+            s->q_fat[k] = (k == 0u) ? 1u : 0u;
+        }
+    } else {
+        const tm1_cb_entry *e = &s->cb[code];
+        s->q_len = e->count;
+        s->q_idx = 0;
+        for (uint8_t k = 0; k < e->count; ++k) {
+            s->q_pairs[k][0] = e->pairs[k][0];
+            s->q_pairs[k][1] = e->pairs[k][1];
+            s->q_fat[k] = 0u;
+        }
+    }
+    return s->q_len > 0u;
+}
+
+static int tm1_next_pair(tm1_stream *s, uint8_t *a, uint8_t *b) {
+    while (s->q_idx >= s->q_len) {
+        if (!tm1_refill(s)) {
+            *a = 0;
+            *b = 0;
+            return 0;
+        }
+    }
+    *a = s->q_pairs[s->q_idx][0];
+    *b = s->q_pairs[s->q_idx][1];
+    s->q_idx++;
+    return 1;
+}
+
+static int tm1_peek_fat(tm1_stream *s, uint8_t *a, uint8_t *b) {
+    if (s->q_idx < s->q_len) {
+        if (!s->q_fat[s->q_idx]) return 0;
+        *a = s->q_pairs[s->q_idx][0];
+        *b = s->q_pairs[s->q_idx][1];
+        s->q_idx++;
+        return 1;
+    }
+    if (s->pos + 1u < s->len && s->buf[s->pos] == 0u) {
+        if (tm1_refill(s) && s->q_idx < s->q_len && s->q_fat[s->q_idx]) {
+            *a = s->q_pairs[s->q_idx][0];
+            *b = s->q_pairs[s->q_idx][1];
+            s->q_idx++;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t tm1_pack_c(int32_t r, int32_t b) {
+    uint32_t d = (uint32_t)(r * 0x0400 + b);
+    return d + (d << 16);
+}
+
+static uint32_t tm1_pack_y(int32_t y0, int32_t y1) {
+    uint32_t d0 = (uint32_t)(y0 * 0x0421);
+    uint32_t d1 = (uint32_t)(y1 * 0x0421);
+    return d0 + (d1 << 16);
+}
+
+static uint32_t tm1_next_c(tm1_stream *s, const int16_t cdt[8]) {
+    uint8_t a = 0, b = 0;
+    if (!tm1_next_pair(s, &a, &b)) return 0u;
+    uint32_t delta = tm1_pack_c(cdt[a & 7u], cdt[b & 7u]);
+    while (tm1_peek_fat(s, &a, &b)) {
+        delta += tm1_pack_c((int32_t)cdt[a & 7u] * 5, (int32_t)cdt[b & 7u] * 5);
+    }
+    return delta;
+}
+
+static uint32_t tm1_next_y(tm1_stream *s, const int16_t ydt[8]) {
+    uint8_t a = 0, b = 0;
+    if (!tm1_next_pair(s, &a, &b)) return 0u;
+    uint32_t delta = tm1_pack_y(ydt[a & 7u], ydt[b & 7u]);
+    while (tm1_peek_fat(s, &a, &b)) {
+        delta += tm1_pack_y((int32_t)ydt[a & 7u] * 5, (int32_t)ydt[b & 7u] * 5);
+    }
+    return delta;
+}
+
+static uint32_t rgb24_pair_to_555(const uint8_t *rgb) {
+    uint32_t p0 = (((uint32_t)(rgb[0] >> 3) & 31u) << 10) |
+                  (((uint32_t)(rgb[1] >> 3) & 31u) << 5)  |
+                  ((uint32_t)(rgb[2] >> 3) & 31u);
+    uint32_t p1 = (((uint32_t)(rgb[3] >> 3) & 31u) << 10) |
+                  (((uint32_t)(rgb[4] >> 3) & 31u) << 5)  |
+                  ((uint32_t)(rgb[5] >> 3) & 31u);
+    return p0 | (p1 << 16);
+}
+
+static void rgb555_pair_to_24(uint32_t v, uint8_t *rgb) {
+    uint32_t p0 = v & 0xFFFFu;
+    uint32_t p1 = (v >> 16) & 0xFFFFu;
+    uint8_t r0 = (uint8_t)((p0 >> 10) & 31u);
+    uint8_t g0 = (uint8_t)((p0 >> 5) & 31u);
+    uint8_t b0 = (uint8_t)(p0 & 31u);
+    uint8_t r1 = (uint8_t)((p1 >> 10) & 31u);
+    uint8_t g1 = (uint8_t)((p1 >> 5) & 31u);
+    uint8_t b1 = (uint8_t)(p1 & 31u);
+    rgb[0] = (uint8_t)((r0 << 3) | (r0 >> 2));
+    rgb[1] = (uint8_t)((g0 << 3) | (g0 >> 2));
+    rgb[2] = (uint8_t)((b0 << 3) | (b0 >> 2));
+    rgb[3] = (uint8_t)((r1 << 3) | (r1 >> 2));
+    rgb[4] = (uint8_t)((g1 << 3) | (g1 >> 2));
+    rgb[5] = (uint8_t)((b1 << 3) | (b1 >> 2));
+}
+
 static void decode_tm1_frame(bt_duck_avi *avi, const uint8_t *data, uint32_t size) {
-    if (!avi->frame_rgb || !data || size < 16u) return;
+    if (!avi->frame_rgb || !data || size < 14u) return;
 
-    uint8_t xor_key = (uint8_t)(data[0] ^ 0x02u);
-    uint8_t hdr[16];
-    for (int i = 0; i < 16; ++i) hdr[i] = (uint8_t)(data[i] ^ xor_key);
+    /* No-op frame (comp == 0): keep previous frame untouched */
+    if (data[1] == data[2] && data[2] == data[3]) return;
 
-    if (size <= 32u) return;
+    static tm1_cb_entry cb[256];
+    static int cb_init = 0;
+    if (!cb_init) {
+        tm1_build_cb(cb);
+        cb_init = 1;
+    }
 
-    unsigned comp = hdr[1] & 0x1Fu;
-    unsigned deltaset = hdr[2] & 3u;
-    unsigned bw = 4u, bh = 4u;
-    if (comp == 3u || comp == 4u || comp == 12u) { bw = 4u; bh = 2u; }
-    else if (comp == 5u || comp == 6u || comp == 14u) { bw = 2u; bh = 4u; }
-    else if (comp == 7u || comp == 8u || comp == 16u) { bw = 2u; bh = 2u; }
-
-    int use_fat = (comp >= 10u);
-    const int16_t *ydt = use_fat ? avi->tables.fat_ydt[deltaset] : avi->tables.ydt[deltaset];
-    const int16_t *cdt = use_fat ? avi->tables.fat_cdt[deltaset] : avi->tables.cdt[deltaset];
+    uint32_t hdr_len = 0u;
+    switch (data[0] & 3u) {
+        case 1u: hdr_len = 14u; break;
+        case 2u: hdr_len = 22u; break;
+        case 3u: hdr_len = 24u; break;
+        default: return;
+    }
+    if (size <= hdr_len) return;
 
     unsigned w = avi->width;
     unsigned h = avi->height;
-    const uint8_t *stream = data + 16u;
-    size_t slen = size - 16u;
-    size_t sp = 0;
+    unsigned w2 = w / 2u;
+    if (w2 == 0u || h == 0u || w2 > 1024u) return;
 
-    for (unsigned by = 0; by < h; by += bh) {
-        int y_pred = 128, cb_pred = 128, cr_pred = 128;
-        for (unsigned bx = 0; bx < w; bx += bw) {
-            if (sp + 2u > slen) break;
-            uint8_t b0 = stream[sp++];
-            uint8_t b1 = stream[sp++];
-            int yd0 = ydt[b0 & 7u];
-            int yd1 = ydt[(b1 >> 3) & 7u];
-            int cbd = cdt[(b0 >> 3) & 7u];
-            int crd = cdt[b1 & 7u];
-            if (use_fat) { yd0 >>= 1; yd1 >>= 1; cbd >>= 1; crd >>= 1; }
-            /* Luma/chroma predictors: full 8-bit saturate (TM1 / SoftDuck style) */
-            y_pred  = clamp_int(y_pred  + yd0, 0, 255);
-            cb_pred = clamp_int(cb_pred + cbd, 0, 255);
-            cr_pred = clamp_int(cr_pred + crd, 0, 255);
-            int y2  = clamp_int(y_pred  + yd1, 0, 255);
-            /* hdr[1] bit0 marks interframe (odd Duck TM1 compression types) */
-            int is_delta = ((hdr[1] & 1u) != 0u) && (avi->frames_decoded > 0u);
+    /* 5-bit RGB555 delta tables for TM1 16-bit */
+    int16_t ydt15[8];
+    int16_t cdt15[8];
+    for (int i = 0; i < 8; ++i) {
+        ydt15[i] = (int16_t)(avi->tables.ydt[0][i] >> 1);
+        cdt15[i] = avi->tables.cdt[0][i];
+    }
 
-            for (unsigned py = 0; py < bh && by + py < h; ++py) {
-                for (unsigned px = 0; px < bw && bx + px < w; ++px) {
-                    int yy = (px * 2u < bw) ? y_pred : y2;
-                    int cb = cb_pred - 128;
-                    int cr = cr_pred - 128;
-                    /* BT.601-ish YCbCr→RGB with saturated 8-bit channels */
-                    int r = clamp_int(yy + ((cr * 359) >> 8), 0, 255);
-                    int g = clamp_int(yy - ((cb * 88 + cr * 183) >> 8), 0, 255);
-                    int b = clamp_int(yy + ((cb * 454) >> 8), 0, 255);
-                    uint8_t *dst = avi->frame_rgb + ((size_t)(by + py) * w + (bx + px)) * 3u;
-                    if (is_delta) {
-                        /* Interframe: temporal blend with prior RGB, then clamp */
-                        dst[0] = (uint8_t)clamp_int(((int)dst[0] + r) >> 1, 0, 255);
-                        dst[1] = (uint8_t)clamp_int(((int)dst[1] + g) >> 1, 0, 255);
-                        dst[2] = (uint8_t)clamp_int(((int)dst[2] + b) >> 1, 0, 255);
-                    } else {
-                        dst[0] = (uint8_t)r;
-                        dst[1] = (uint8_t)g;
-                        dst[2] = (uint8_t)b;
-                    }
+    unsigned mb_cols = w / 4u;
+    unsigned mb_rows = h / 4u;
+    unsigned mb_stride = (mb_cols + 7u) / 8u;
+    uint32_t mb_size = (uint32_t)(mb_rows * mb_stride);
+    uint32_t total_mbs = (uint32_t)(mb_cols * mb_rows);
+    uint32_t total_key_pairs = (uint32_t)(w2 * (h + h / 2u));
+
+    int is_key = (avi->frames_decoded == 0u);
+    if (!is_key && size >= hdr_len + mb_size) {
+        uint32_t n_hl = tm1_count_norm_pairs(cb, data + hdr_len, size - hdr_len);
+        uint32_t coded = 0u;
+        const uint8_t *mb = data + hdr_len;
+        for (unsigned r = 0; r < mb_rows; ++r) {
+            for (unsigned c = 0; c < mb_cols; ++c) {
+                if (((mb[r * mb_stride + (c / 8u)] >> (c & 7u)) & 1u) == 0u) {
+                    coded++;
                 }
             }
-            /* Carry second Y predictor into the next block on this row */
-            y_pred = y2;
+        }
+        if (n_hl >= total_key_pairs && n_hl <= total_key_pairs + 16u && coded < total_mbs) {
+            is_key = 1;
+        }
+    }
+
+    const uint8_t *mb_bits = NULL;
+    uint32_t off = hdr_len;
+    if (!is_key) {
+        if (size < hdr_len + mb_size) return;
+        mb_bits = data + off;
+        off += mb_size;
+    }
+
+    tm1_stream s;
+    memset(&s, 0, sizeof(s));
+    s.cb = cb;
+    s.buf = data + off;
+    s.len = size - off;
+
+    uint32_t vert_pred[1024];
+    memset(vert_pred, 0, w2 * sizeof(uint32_t));
+
+    for (unsigned y = 0; y < h; ++y) {
+        uint32_t hor_pred = 0u;
+        int is_even_row = ((y & 1u) == 0u);
+        unsigned mb_row = y / 4u;
+        uint8_t *row_rgb = avi->frame_rgb + ((size_t)y * w) * 3u;
+
+        for (unsigned x2 = 0; x2 < w2; ++x2) {
+            if (mb_bits) {
+                unsigned mb_col = x2 / 2u;
+                uint8_t bit = (uint8_t)((mb_bits[mb_row * mb_stride + (mb_col / 8u)] >> (mb_col & 7u)) & 1u);
+                if (bit == 1u) {
+                    uint32_t prev_px = rgb24_pair_to_555(row_rgb + (size_t)x2 * 6u);
+                    hor_pred = prev_px - vert_pred[x2];
+                    vert_pred[x2] = prev_px;
+                    continue;
+                }
+            }
+            if (is_even_row) {
+                hor_pred += tm1_next_c(&s, cdt15);
+            }
+            hor_pred += tm1_next_y(&s, ydt15);
+            vert_pred[x2] += hor_pred;
+            rgb555_pair_to_24(vert_pred[x2], row_rgb + (size_t)x2 * 6u);
         }
     }
 }
