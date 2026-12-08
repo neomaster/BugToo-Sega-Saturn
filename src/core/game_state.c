@@ -783,9 +783,12 @@ static uint32_t current_hero_frame(const bt_game *g) {
         uint32_t tick = (uint32_t)(45 - g->crush_timer);
         return bt_sprite_seq_frame(sp, seq, tick);
     }
+    float cy = cosf(g->cam_yaw), sy = sinf(g->cam_yaw);
+    float v_side = g->vx * cy + g->vz * sy;
+    float v_fwd = -g->vx * sy + g->vz * cy;
     uint32_t dir_off = 0u;
-    if (fabsf(g->vz) > fabsf(g->vx) + 0.1f) {
-        dir_off = (g->vz < 0.0f) ? 1u : 2u;
+    if (fabsf(v_fwd) > fabsf(v_side) + 0.1f) {
+        dir_off = (v_fwd < 0.0f) ? 1u : 2u;
     }
     uint32_t seq = 0u;
     if (g->crouching) {
