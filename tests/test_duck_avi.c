@@ -88,6 +88,63 @@ int main(void) {
         }
         for (int f = 0; f < 5; ++f) {
             if (bt_duck_avi_step(&avi) != 0) break;
+            if (i == 0 && f == 0) {
+                /* Verify INTRO2.AVI frame 0 exact top-left RGB555->RGB24 pixels and mean RGB */
+                static const uint8_t exp_top4[12] = {
+                    57u, 49u, 198u,
+                    33u, 24u, 173u,
+                    49u, 41u, 198u,
+                    41u, 33u, 189u
+                };
+                if (memcmp(avi.frame_rgb, exp_top4, sizeof(exp_top4)) != 0) {
+                    fprintf(stderr, "INTRO2.AVI frame 0 top-left pixel mismatch\n");
+                    bt_duck_avi_close(&avi);
+                    free(buf);
+                    return 1;
+                }
+                uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+                size_t npx = (size_t)avi.width * avi.height;
+                for (size_t p = 0; p < npx; ++p) {
+                    sum_r += avi.frame_rgb[p * 3u + 0u];
+                    sum_g += avi.frame_rgb[p * 3u + 1u];
+                    sum_b += avi.frame_rgb[p * 3u + 2u];
+                }
+                double mr = (double)sum_r / (double)npx;
+                double mg = (double)sum_g / (double)npx;
+                double mb = (double)sum_b / (double)npx;
+                if (mr < 79.3 || mr > 80.3 || mg < 92.6 || mg > 93.6 || mb < 144.4 || mb > 145.4) {
+                    fprintf(stderr, "INTRO2.AVI frame 0 mean RGB mismatch: %.3f %.3f %.3f\n", mr, mg, mb);
+                    bt_duck_avi_close(&avi);
+                    free(buf);
+                    return 1;
+                }
+            }
+        }
+        if (i == 0) {
+            for (int f = 5; f <= 21; ++f) {
+                if (bt_duck_avi_step(&avi) != 0) {
+                    fprintf(stderr, "INTRO2.AVI failed stepping to frame 21\n");
+                    bt_duck_avi_close(&avi);
+                    free(buf);
+                    return 1;
+                }
+            }
+            uint64_t sum_r = 0, sum_g = 0, sum_b = 0;
+            size_t npx = (size_t)avi.width * avi.height;
+            for (size_t p = 0; p < npx; ++p) {
+                sum_r += avi.frame_rgb[p * 3u + 0u];
+                sum_g += avi.frame_rgb[p * 3u + 1u];
+                sum_b += avi.frame_rgb[p * 3u + 2u];
+            }
+            double mr = (double)sum_r / (double)npx;
+            double mg = (double)sum_g / (double)npx;
+            double mb = (double)sum_b / (double)npx;
+            if (mr < 79.9 || mr > 80.9 || mg < 93.0 || mg > 94.0 || mb < 143.1 || mb > 144.1) {
+                fprintf(stderr, "INTRO2.AVI frame 21 mean RGB mismatch: %.3f %.3f %.3f\n", mr, mg, mb);
+                bt_duck_avi_close(&avi);
+                free(buf);
+                return 1;
+            }
         }
         if (avi.frames_decoded < 3u) {
             bt_duck_avi_close(&avi);
