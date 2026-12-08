@@ -82,6 +82,14 @@ int bt_bmap_decode(const uint8_t *item, size_t item_size, bt_bmap *out);
 void bt_bmap_free(bt_bmap *bm);
 
 int bt_bmap_floor_y(const bt_bmap *bm, float wx, float wz, float max_y, float *out_y);
+int bt_bmap_raycast(const bt_bmap *bm,
+                    float x0, float y0, float z0,
+                    float x1, float y1, float z1,
+                    float *out_t);
+int bt_bmap_wall_blocked(const bt_bmap *bm,
+                         float px, float py, float pz,
+                         float nx, float nz,
+                         float radius, float height);
 
 int bt_bmap_project(const bt_bmap_camera *cam, unsigned fb_w, unsigned fb_h,
                     float wx, float wy, float wz, float *sx, float *sy, float *depth);

@@ -329,6 +329,214 @@ int bt_bmap_floor_y(const bt_bmap *bm, float wx, float wz, float max_y, float *o
     return found;
 }
 
+static int ray_tri_hit(float ox, float oy, float oz,
+                       float dx, float dy, float dz,
+                       const bt_bmap_vert *a,
+                       const bt_bmap_vert *b,
+                       const bt_bmap_vert *c,
+                       float max_t, float *out_t) {
+    float e1x = (float)b->x - (float)a->x;
+    float e1y = (float)b->y - (float)a->y;
+    float e1z = (float)b->z - (float)a->z;
+    float e2x = (float)c->x - (float)a->x;
+    float e2y = (float)c->y - (float)a->y;
+    float e2z = (float)c->z - (float)a->z;
+
+    float px = dy * e2z - dz * e2y;
+    float py = dz * e2x - dx * e2z;
+    float pz = dx * e2y - dy * e2x;
+    float det = e1x * px + e1y * py + e1z * pz;
+    if (fabsf(det) < 1e-6f) return 0;
+
+    float inv_det = 1.0f / det;
+    float tx = ox - (float)a->x;
+    float ty = oy - (float)a->y;
+    float tz = oz - (float)a->z;
+    float u = (tx * px + ty * py + tz * pz) * inv_det;
+    if (u < -0.01f || u > 1.01f) return 0;
+
+    float qx = ty * e1z - tz * e1y;
+    float qy = tz * e1x - tx * e1z;
+    float qz = tx * e1y - ty * e1x;
+    float v = (dx * qx + dy * qy + dz * qz) * inv_det;
+    if (v < -0.01f || u + v > 1.01f) return 0;
+
+    float t = (e2x * qx + e2y * qy + e2z * qz) * inv_det;
+    if (t > 0.001f && t < max_t) {
+        *out_t = t;
+        return 1;
+    }
+    return 0;
+}
+
+static void raycast_quad(const bt_bmap *bm, uint32_t qi,
+                         float ox, float oy, float oz,
+                         float dx, float dy, float dz,
+                         float rminx, float rmaxx,
+                         float rminy, float rmaxy,
+                         float rminz, float rmaxz,
+                         float *best_t, int *hit) {
+    if (qi >= bm->quad_count) return;
+    const bt_bmap_quad *q = &bm->quads[qi];
+    if (q->v[0] >= bm->vert_count || q->v[1] >= bm->vert_count ||
+        q->v[2] >= bm->vert_count || q->v[3] >= bm->vert_count) {
+        return;
+    }
+    const bt_bmap_vert *v0 = &bm->verts[q->v[0]];
+    const bt_bmap_vert *v1 = &bm->verts[q->v[1]];
+    const bt_bmap_vert *v2 = &bm->verts[q->v[2]];
+    const bt_bmap_vert *v3 = &bm->verts[q->v[3]];
+
+    int16_t qminx = v0->x, qmaxx = v0->x;
+    int16_t qminy = v0->y, qmaxy = v0->y;
+    int16_t qminz = v0->z, qmaxz = v0->z;
+    const bt_bmap_vert *vs[3] = { v1, v2, v3 };
+    for (int k = 0; k < 3; ++k) {
+        if (vs[k]->x < qminx) qminx = vs[k]->x;
+        if (vs[k]->x > qmaxx) qmaxx = vs[k]->x;
+        if (vs[k]->y < qminy) qminy = vs[k]->y;
+        if (vs[k]->y > qmaxy) qmaxy = vs[k]->y;
+        if (vs[k]->z < qminz) qminz = vs[k]->z;
+        if (vs[k]->z > qmaxz) qmaxz = vs[k]->z;
+    }
+    if ((float)qmaxx < rminx || (float)qminx > rmaxx ||
+        (float)qmaxy < rminy || (float)qminy > rmaxy ||
+        (float)qmaxz < rminz || (float)qminz > rmaxz) {
+        return;
+    }
+    float t = *best_t;
+    if (ray_tri_hit(ox, oy, oz, dx, dy, dz, v0, v1, v2, *best_t, &t)) {
+        *best_t = t;
+        *hit = 1;
+    }
+    if (ray_tri_hit(ox, oy, oz, dx, dy, dz, v0, v2, v3, *best_t, &t)) {
+        *best_t = t;
+        *hit = 1;
+    }
+}
+
+int bt_bmap_raycast(const bt_bmap *bm,
+                    float x0, float y0, float z0,
+                    float x1, float y1, float z1,
+                    float *out_t) {
+    if (!bm || !bm->valid) return 0;
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float dz = z1 - z0;
+    float rminx = (x0 < x1 ? x0 : x1) - 4.0f;
+    float rmaxx = (x0 > x1 ? x0 : x1) + 4.0f;
+    float rminy = (y0 < y1 ? y0 : y1) - 4.0f;
+    float rmaxy = (y0 > y1 ? y0 : y1) + 4.0f;
+    float rminz = (z0 < z1 ? z0 : z1) - 4.0f;
+    float rmaxz = (z0 > z1 ? z0 : z1) + 4.0f;
+
+    float best_t = 1.0f;
+    int hit = 0;
+
+    if (bm->cell_grid && bm->grid_x > 0 && bm->grid_z > 0) {
+        int gx0 = (int)floorf(rminx / 64.0f) - 1;
+        int gx1 = (int)floorf(rmaxx / 64.0f) + 1;
+        int gz0 = (int)floorf(rminz / 64.0f) - 1;
+        int gz1 = (int)floorf(rmaxz / 64.0f) + 1;
+        if (gx0 < 0) gx0 = 0;
+        if (gz0 < 0) gz0 = 0;
+        if (gx1 >= (int)bm->grid_x) gx1 = (int)bm->grid_x - 1;
+        if (gz1 >= (int)bm->grid_z) gz1 = (int)bm->grid_z - 1;
+        for (int cz = gz0; cz <= gz1; ++cz) {
+            for (int cx = gx0; cx <= gx1; ++cx) {
+                uint16_t start_qi = bm->cell_grid[(size_t)cz * bm->grid_x + (size_t)cx];
+                if (start_qi == 0xFFFFu) continue;
+                for (uint32_t qi = start_qi; qi < bm->quad_count; ++qi) {
+                    raycast_quad(bm, qi, x0, y0, z0, dx, dy, dz,
+                                 rminx, rmaxx, rminy, rmaxy, rminz, rmaxz,
+                                 &best_t, &hit);
+                    if ((bm->quads[qi].flags & 0x80u) != 0) break;
+                }
+            }
+        }
+    } else {
+        for (uint32_t qi = 0; qi < bm->quad_count; ++qi) {
+            raycast_quad(bm, qi, x0, y0, z0, dx, dy, dz,
+                         rminx, rmaxx, rminy, rmaxy, rminz, rmaxz,
+                         &best_t, &hit);
+        }
+    }
+
+    if (hit && out_t) *out_t = best_t;
+    return hit;
+}
+
+static int check_quad_wall(const bt_bmap *bm, uint32_t qi,
+                           float nx, float py, float nz,
+                           float radius, float height) {
+    if (qi >= bm->quad_count) return 0;
+    const bt_bmap_quad *q = &bm->quads[qi];
+    if (abs((int)q->ny) >= 180) return 0;
+    if (q->v[0] >= bm->vert_count || q->v[1] >= bm->vert_count ||
+        q->v[2] >= bm->vert_count || q->v[3] >= bm->vert_count) {
+        return 0;
+    }
+    const bt_bmap_vert *v0 = &bm->verts[q->v[0]];
+    const bt_bmap_vert *v1 = &bm->verts[q->v[1]];
+    const bt_bmap_vert *v2 = &bm->verts[q->v[2]];
+    const bt_bmap_vert *v3 = &bm->verts[q->v[3]];
+
+    int16_t qminx = v0->x, qmaxx = v0->x;
+    int16_t qminy = v0->y, qmaxy = v0->y;
+    int16_t qminz = v0->z, qmaxz = v0->z;
+    const bt_bmap_vert *vs[3] = { v1, v2, v3 };
+    for (int k = 0; k < 3; ++k) {
+        if (vs[k]->x < qminx) qminx = vs[k]->x;
+        if (vs[k]->x > qmaxx) qmaxx = vs[k]->x;
+        if (vs[k]->y < qminy) qminy = vs[k]->y;
+        if (vs[k]->y > qmaxy) qmaxy = vs[k]->y;
+        if (vs[k]->z < qminz) qminz = vs[k]->z;
+        if (vs[k]->z > qmaxz) qmaxz = vs[k]->z;
+    }
+    if (qmaxy - qminy <= 8) return 0;
+    if ((float)qmaxy <= py + 16.0f || (float)qminy >= py + height) return 0;
+    if (nx + radius > (float)qminx && nx - radius < (float)qmaxx &&
+        nz + radius > (float)qminz && nz - radius < (float)qmaxz) {
+        return 1;
+    }
+    return 0;
+}
+
+int bt_bmap_wall_blocked(const bt_bmap *bm,
+                         float px, float py, float pz,
+                         float nx, float nz,
+                         float radius, float height) {
+    if (!bm || !bm->valid) return 0;
+    float t = 1.0f;
+    if (bt_bmap_raycast(bm, px, py + 24.0f, pz, nx, py + 24.0f, nz, &t) ||
+        bt_bmap_raycast(bm, px, py + 44.0f, pz, nx, py + 44.0f, nz, &t)) {
+        return 1;
+    }
+    if (bm->cell_grid && bm->grid_x > 0 && bm->grid_z > 0) {
+        int gx = (int)floorf(nx / 64.0f);
+        int gz = (int)floorf(nz / 64.0f);
+        for (int dz = -1; dz <= 1; ++dz) {
+            int cz = gz + dz;
+            if (cz < 0 || cz >= (int)bm->grid_z) continue;
+            for (int dx = -1; dx <= 1; ++dx) {
+                int cx = gx + dx;
+                if (cx < 0 || cx >= (int)bm->grid_x) continue;
+                uint16_t start_qi = bm->cell_grid[(size_t)cz * bm->grid_x + (size_t)cx];
+                if (start_qi == 0xFFFFu) continue;
+                for (uint32_t qi = start_qi; qi < bm->quad_count; ++qi) {
+                    if (check_quad_wall(bm, qi, nx, py, nz, radius, height)) return 1;
+                    if ((bm->quads[qi].flags & 0x80u) != 0) break;
+                }
+            }
+        }
+    } else {
+        for (uint32_t qi = 0; qi < bm->quad_count; ++qi) {
+            if (check_quad_wall(bm, qi, nx, py, nz, radius, height)) return 1;
+        }
+    }
+    return 0;
+}
+
 static void bmap_world_to_view(const bt_bmap_camera *cam,
                                float wx, float wy, float wz,
                                float *vx, float *vy, float *vz) {
