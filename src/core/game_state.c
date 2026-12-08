@@ -58,6 +58,10 @@ static void free_level_assets(bt_game *g) {
     bt_back_free(&g->back);
     bt_bmap_free(&g->bmap);
     bt_sprite_free(&g->hero_spr);
+    for (int i = 0; i < g->hero_pack_count; ++i) {
+        bt_sprite_free(&g->hero_packs[i]);
+    }
+    g->hero_pack_count = 0;
     for (int i = 0; i < g->actr_count; ++i) {
         bt_sprite_free(&g->actr_bank[i]);
     }
@@ -132,12 +136,42 @@ static int can_step_to(const bt_game *g, float nx, float nz, float py) {
             return 0;
         }
     }
-    int has_wall = 0;
-    float wall_fy = query_world_floor_y(g, nx, nz, py + 72.0f, &has_wall);
-    if (has_wall && wall_fy > py + 24.0f) {
-        return 0;
+    static const float k_offs[5][2] = {
+        { 0.0f, 0.0f }, { 10.0f, 0.0f }, { -10.0f, 0.0f }, { 0.0f, 10.0f }, { 0.0f, -10.0f }
+    };
+    for (int i = 0; i < 5; ++i) {
+        int has_wall = 0;
+        float wall_fy = query_world_floor_y(g, nx + k_offs[i][0], nz + k_offs[i][1], py + 72.0f, &has_wall);
+        if (has_wall && wall_fy > py + 24.0f) {
+            return 0;
+        }
     }
     return 1;
+}
+
+static void snap_to_bmap_grid(const bt_game *g, float *x, float *y, float *z) {
+    int ok = 0;
+    float fy = query_world_floor_y(g, *x, *z, *y + 96.0f, &ok);
+    if (ok) {
+        *y = fy;
+        return;
+    }
+    /* Probe 64-unit tile grid center and immediate neighbors */
+    float gx = floorf(*x / 64.0f) * 64.0f + 32.0f;
+    float gz = floorf(*z / 64.0f) * 64.0f + 32.0f;
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            float tx = gx + (float)dx * 64.0f;
+            float tz = gz + (float)dz * 64.0f;
+            fy = query_world_floor_y(g, tx, tz, *y + 128.0f, &ok);
+            if (ok) {
+                *x = tx;
+                *y = fy;
+                *z = tz;
+                return;
+            }
+        }
+    }
 }
 
 static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
@@ -155,7 +189,16 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     g->vx = g->vy = g->vz = 0.0f;
     g->facing_yaw = 0.0f;
     g->cam_yaw = 0.0f;
+    g->cam_init = 0;
     g->on_ground = 1;
+    g->crouching = 0;
+    g->floating = 0;
+    g->air_c_presses = 0;
+    g->jump_from_c = 0;
+    g->coyote_timer = 0;
+    g->jump_buf = 0;
+    g->air_bounce_used = 0;
+    memset(g->spits, 0, sizeof(g->spits));
     bt_ai_world_init(&g->ai_world, &g->aiai_bank);
 
     float minx = g->bmap.valid ? (float)g->bmap.min_x : 0.0f;
@@ -167,7 +210,19 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     g->px = minx + (maxx - minx) * 0.12f;
     g->pz = midz;
     g->py = g->bmap.valid ? (float)g->bmap.min_y + 64.0f : 64.0f;
-    if (g->bmap.valid && g->bmap.spawn_count > 0) {
+    if (g->current_level_id == 1 && g->bmap.valid) {
+        /* DESERT1: Saturn original spawns at (2272, 256, 128) on BMAP floor under fixed lateral camera */
+        float fy_d = 256.0f;
+        if (bt_bmap_floor_y(&g->bmap, 2272.0f, 128.0f, 288.0f, &fy_d)) {
+            g->px = 2272.0f;
+            g->py = fy_d;
+            g->pz = 128.0f;
+        } else {
+            g->px = 2272.0f;
+            g->py = 256.0f;
+            g->pz = 128.0f;
+        }
+    } else if (g->bmap.valid && g->bmap.spawn_count > 0) {
         /* Prefer the lowest-X open-surface spawn (near top playable floor, not buried underground or high .3DD) */
         int found_ground = 0;
         float best_score = 1e9f;
@@ -259,8 +314,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                     has_explicit_goal = 1;
                 }
             } else if (role == BT_AI_ENEMY) {
-                const bt_sprite_pack *sp = bt_game_find_actor_sprite(g, S->actor_id);
-                if (sp && g->enemy_count < BT_MAX_ENEMIES) {
+                if (g->enemy_count < BT_MAX_ENEMIES) {
                     int ei = g->enemy_count;
                     bt_enemy *E = &g->enemies[g->enemy_count++];
                     E->x = E->home_x = S->x;
@@ -278,7 +332,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                 }
             }
 
-            if (S->x > far_x && S->x <= g->px + 1400.0f) {
+            if (S->x > far_x && S->x <= g->px + 1000.0f && fabsf(S->y - g->py) < 450.0f) {
                 far_x = S->x; far_y = S->y; far_z = S->z;
             }
         }
@@ -287,16 +341,25 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
         }
     }
 
-    int has_floor = 0;
-    float fy = query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor);
-    if (has_floor) {
-        g->py = fy;
-    } else if (g->bmap.valid && g->bmap.vert_count > 0) {
-        g->px = (float)g->bmap.verts[0].x;
-        g->py = (float)g->bmap.verts[0].y;
-        g->pz = (float)g->bmap.verts[0].z;
-    } else {
-        g->py = 64.0f;
+    if (g->current_level_id != 1) {
+        int has_floor = 0;
+        float fy = query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor);
+        if (has_floor) {
+            g->py = fy;
+        } else if (g->bmap.valid) {
+            snap_to_bmap_grid(g, &g->px, &g->py, &g->pz);
+            if (!query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor) || !has_floor) {
+                if (g->bmap.vert_count > 0) {
+                    g->px = (float)g->bmap.verts[0].x;
+                    g->py = (float)g->bmap.verts[0].y;
+                    g->pz = (float)g->bmap.verts[0].z;
+                } else {
+                    g->py = 64.0f;
+                }
+            }
+        } else {
+            g->py = 64.0f;
+        }
     }
     g->spawn_x = g->px;
     g->spawn_y = g->py;
@@ -334,7 +397,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     }
 
     /* If hero spawned far from all collectibles/enemies (e.g. SPACE 1 edge), snap to earliest coin/enemy on valid floor */
-    if (g->coin_count > 0 || g->enemy_count > 0) {
+    if (g->current_level_id != 1 && (g->coin_count > 0 || g->enemy_count > 0)) {
         float min_d2 = 1e18f;
         for (int i = 0; i < g->coin_count; ++i) {
             float dx = g->coins[i].x - g->px, dz = g->coins[i].z - g->pz;
@@ -363,11 +426,16 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     }
 
     /* Orient camera down the stage progression vector toward goal/coins:
-     * camera forward is (-sin(yaw), cos(yaw)), so yaw = atan2(-gdx, gdz). */
-    float gdx = g->goal_x - g->px;
-    float gdz = g->goal_z - g->pz;
-    if (gdx * gdx + gdz * gdz > 64.0f * 64.0f) {
-        g->cam_yaw = atan2f(-gdx, gdz) + 0.25f;
+     * camera forward is (-sin(yaw), cos(yaw)), so yaw = atan2(-gdx, gdz).
+     * DESERT1 uses a fixed lateral camera (cam_yaw = 0). */
+    if (g->current_level_id == 1) {
+        g->cam_yaw = 0.0f;
+    } else {
+        float gdx = g->goal_x - g->px;
+        float gdz = g->goal_z - g->pz;
+        if (gdx * gdx + gdz * gdz > 64.0f * 64.0f) {
+            g->cam_yaw = atan2f(-gdx, gdz) + 0.25f;
+        }
     }
 }
 
@@ -420,14 +488,34 @@ int bt_game_load_level(bt_game *g, int level_id) {
     }
 
     const char *hero_tags[3] = { "BUGG", "MAGG", "SUPR" };
-    const char *pref = hero_tags[g->save.hero % 3u];
-    const bt_bff_chunk *hero_ch = bt_bff_find(&g->bff, pref, 0);
-    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "BUGG", 0);
-    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "MAGG", 0);
-    if (!hero_ch) hero_ch = bt_bff_find(&g->bff, "SUPR", 0);
+    unsigned pref_idx = g->save.hero % 3u;
+    const bt_bff_chunk *hero_ch = bt_bff_find(&g->bff, hero_tags[pref_idx], 0);
+    if (!hero_ch) {
+        for (unsigned ti = 0; ti < 3u && !hero_ch; ++ti) {
+            hero_ch = bt_bff_find(&g->bff, hero_tags[ti], 0);
+        }
+    }
     if (hero_ch && hero_ch->count > 0) {
         if (bt_sprite_load(hero_ch->items[0], hero_ch->sizes[0], &g->hero_spr) == 0) {
             g->sprites_decoded++;
+        }
+        for (uint32_t hi = 1; hi < hero_ch->count && g->hero_pack_count < BT_MAX_HERO_PACKS; ++hi) {
+            if (bt_sprite_load(hero_ch->items[hi], hero_ch->sizes[hi],
+                               &g->hero_packs[g->hero_pack_count]) == 0) {
+                g->hero_pack_count++;
+                g->sprites_decoded++;
+            }
+        }
+    }
+    for (unsigned ti = 0; ti < 3u; ++ti) {
+        const bt_bff_chunk *och = bt_bff_find(&g->bff, hero_tags[ti], 0);
+        if (!och || och == hero_ch) continue;
+        for (uint32_t hi = 0; hi < och->count && g->hero_pack_count < BT_MAX_HERO_PACKS; ++hi) {
+            if (bt_sprite_load(och->items[hi], och->sizes[hi],
+                               &g->hero_packs[g->hero_pack_count]) == 0) {
+                g->hero_pack_count++;
+                g->sprites_decoded++;
+            }
         }
     }
 
@@ -574,7 +662,6 @@ void bt_game_shutdown(bt_game *g) {
 static void complete_current_stage(bt_game *g) {
     g->stages_cleared++;
     g->save.score += 1000u + (uint32_t)g->coins_collected * 100u + (uint32_t)g->enemies_defeated * 250u;
-    g->save.coins += (uint32_t)g->coins_collected;
 
     int camp_cnt = 0;
     const int *camp = bt_campaign_order(&camp_cnt);
@@ -613,8 +700,10 @@ static int damage_hero(bt_game *g) {
     if (g->invuln_timer > 0) return 0;
     g->hp--;
     g->invuln_timer = 45;
-    g->vy = 6.5f;
+    g->vy = 3.5f;
     g->on_ground = 0;
+    g->jump_from_c = 0;
+    g->floating = 0;
     play_sfx(g, 4);
     if (g->hp <= 0) {
         if (g->save.lives > 0u) g->save.lives--;
@@ -660,22 +749,27 @@ static void step_playing(bt_game *g) {
         return;
     }
 
-    if (g->pad.held & BT_PAD_L) g->cam_yaw -= 0.04f;
-    if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.04f;
-
-    /* Distinct 3-hero gameplay profiles matching BUG / MAGGOT DOG / SUPERFLY */
+    /* 30 Hz Saturn logic converted to 60 Hz steps:
+     * Walk = 3.0 u/frame (6.0 u/tick), Run (Z) = 5.0 u/frame (10.0 u/tick).
+     * L/R = Crouch, C = Jump/Double-C Float (0.5 u/frame descent), A/B = Spit/Attack. */
     unsigned hero_id = g->save.hero % 3u;
-    float move_speed = 6.5f;
-    float jump_vy = 12.0f;
+    int running = ((g->pad.held & BT_PAD_Z) || g->autoplay) ? 1 : 0;
+    float move_speed = running ? 5.0f : 3.0f;
+    float jump_vy = 5.65f; /* ~+99 u in 36f (~72f airborne) at g=0.15625 u/frame^2 */
     float attack_reach_bonus = 0.0f;
     if (hero_id == 1u) {        /* Maggot Dog: faster ground rush & wider melee bite */
-        move_speed = 7.4f;
-        jump_vy = 11.2f;
+        move_speed = running ? 5.4f : 3.4f;
+        jump_vy = 5.45f;
         if (g->attack_timer > 0) attack_reach_bonus = 14.0f;
-    } else if (hero_id == 2u) { /* SuperFly: slightly quicker walk + wing hover-glide */
-        move_speed = 6.8f;
-        jump_vy = 12.0f;
     }
+
+    g->crouching = (!g->fly_cheat && g->on_ground && (g->pad.held & (BT_PAD_L | BT_PAD_R))) ? 1 : 0;
+    if (g->crouching) {
+        move_speed = 0.0f;
+    }
+
+    if (g->pad.held & BT_PAD_X) g->cam_yaw -= 0.04f;
+    if (g->pad.held & BT_PAD_Y) g->cam_yaw += 0.04f;
 
     float ix = 0.0f, iz = 0.0f;
     if (g->pad.held & BT_PAD_RIGHT) ix += 1.0f;
@@ -683,25 +777,40 @@ static void step_playing(bt_game *g) {
     if (g->pad.held & BT_PAD_UP)    iz += 1.0f;
     if (g->pad.held & BT_PAD_DOWN)  iz -= 1.0f;
 
+    int auto_jump = 0;
+    int auto_attack = 0;
     if (g->autoplay) {
         float dx = g->goal_x - g->px;
         float dz = g->goal_z - g->pz;
         float d = sqrtf(dx * dx + dz * dz);
-        if (d > 1.0f) {
+        if (fabsf(dx) > 64.0f && can_step_to(g, g->px + (dx > 0.0f ? move_speed : -move_speed), g->pz, g->py)) {
+            ix = (dx > 0.0f) ? 1.0f : -1.0f;
+            iz = 0.0f;
+        } else if (d > 1.0f) {
             ix = dx / d;
             iz = dz / d;
         }
-        if ((g->total_frames % 40u) == 10u && g->on_ground) {
-            g->vy = jump_vy - 0.5f;
-            g->on_ground = 0;
+        float step_x = ix * move_speed;
+        float step_z = iz * move_speed;
+        if (!can_step_to(g, g->px + step_x * 2.0f, g->pz, g->py)) {
+            iz = (g->pz < g->goal_z + 64.0f) ? 0.85f : -0.85f;
         }
-        if ((g->total_frames % 25u) == 5u) {
-            g->attack_timer = 14;
+        if (g->on_ground) {
+            int blocked = !can_step_to(g, g->px + step_x * 3.0f, g->pz + step_z * 3.0f, g->py);
+            int ahead_floor = 0;
+            query_world_floor_y(g, g->px + step_x * 6.0f, g->pz + step_z * 6.0f, g->py + 32.0f, &ahead_floor);
+            if (blocked || !ahead_floor) auto_jump = 1;
+        }
+        for (int ei = 0; ei < g->enemy_count; ++ei) {
+            if (!g->enemies[ei].alive) continue;
+            float edx = g->enemies[ei].x - g->px;
+            float edz = g->enemies[ei].z - g->pz;
+            if (edx * edx + edz * edz < 140.0f * 140.0f) {
+                auto_attack = 1;
+                break;
+            }
         }
     }
-
-    if (g->pad.held & BT_PAD_L) g->cam_yaw -= 0.045f;
-    if (g->pad.held & BT_PAD_R) g->cam_yaw += 0.045f;
 
     float cy = cosf(g->cam_yaw), sy = sinf(g->cam_yaw);
     if (g->autoplay) {
@@ -715,53 +824,85 @@ static void step_playing(bt_game *g) {
         if (ix < -0.1f) g->flip_x = 1;
         else if (ix > 0.1f) g->flip_x = 0;
     }
+    if (fabsf(g->vx) > 0.1f || fabsf(g->vz) > 0.1f) {
+        g->facing_yaw = atan2f(g->vz, g->vx);
+    }
 
     if (g->on_ground) {
         g->coyote_timer = 7;
         g->air_bounce_used = 0;
+        g->floating = 0;
+        g->air_c_presses = 0;
     } else if (g->coyote_timer > 0) {
         g->coyote_timer--;
     }
 
-    if (g->pad.pressed & BT_PAD_B) g->jump_buf = 7;
+    if ((g->pad.pressed & BT_PAD_C) || auto_jump) g->jump_buf = 7;
     else if (g->jump_buf > 0) g->jump_buf--;
 
-    if (g->fly_cheat && (g->pad.held & BT_PAD_B)) {
+    int jumped_this_frame = 0;
+    if (g->fly_cheat && (g->pad.held & BT_PAD_C)) {
         g->vy = 4.5f;
         g->on_ground = 0;
+        g->jump_from_c = 0;
     } else if (g->jump_buf > 0 && g->coyote_timer > 0) {
         g->vy = jump_vy;
         g->on_ground = 0;
         g->coyote_timer = 0;
         g->jump_buf = 0;
+        g->floating = 0;
+        g->air_c_presses = 0;
+        g->jump_from_c = 1;
+        jumped_this_frame = 1;
         play_sfx(g, 0);
-    } else if (!g->fly_cheat && !g->autoplay && g->vy > 4.0f && !(g->pad.held & BT_PAD_B)) {
-        g->vy *= 0.65f;
+    } else if (!g->fly_cheat && !g->on_ground) {
+        if ((g->pad.pressed & BT_PAD_C) && !jumped_this_frame) {
+            g->air_c_presses++;
+            if (g->air_c_presses >= 2) {
+                g->floating = 1;
+            }
+        }
+        if (!g->autoplay && g->jump_from_c && g->vy > 3.2f && !(g->pad.held & BT_PAD_C)) {
+            g->vy = 3.2f;
+            g->jump_from_c = 0;
+        }
     }
 
-    if (g->pad.pressed & (BT_PAD_A | BT_PAD_C)) {
+    if ((g->pad.pressed & (BT_PAD_A | BT_PAD_B)) || (auto_attack && g->attack_timer == 0)) {
         g->attack_timer = 16;
-        if (!g->on_ground && !g->air_bounce_used && !g->fly_cheat) {
-            if (g->vy < 5.5f) g->vy = 5.5f;
+        if (!g->on_ground && !g->air_bounce_used && !g->fly_cheat && (g->pad.pressed & BT_PAD_A)) {
+            if (g->vy < 4.0f) g->vy = 4.0f;
             g->air_bounce_used = 1;
+        }
+        for (int si = 0; si < BT_MAX_SPITS; ++si) {
+            if (!g->spits[si].active) {
+                float sx_dir = cosf(g->facing_yaw);
+                float sz_dir = sinf(g->facing_yaw);
+                g->spits[si].active = 1;
+                g->spits[si].x = g->px + sx_dir * 16.0f;
+                g->spits[si].y = g->py + (g->crouching ? 14.0f : 26.0f);
+                g->spits[si].z = g->pz + sz_dir * 16.0f;
+                g->spits[si].vx = sx_dir * 9.0f;
+                g->spits[si].vy = 0.8f;
+                g->spits[si].vz = sz_dir * 9.0f;
+                g->spits[si].timer = 45;
+                break;
+            }
         }
         play_sfx(g, 1);
     }
     if (g->attack_timer > 0) g->attack_timer--;
     if (g->invuln_timer > 0) g->invuln_timer--;
 
-    if (g->autoplay) {
-        g->px += g->vx;
-        g->pz += g->vz;
-    } else {
-        if (can_step_to(g, g->px + g->vx, g->pz, g->py)) g->px += g->vx;
-        if (can_step_to(g, g->px, g->pz + g->vz, g->py)) g->pz += g->vz;
+    /* Shared wall-slide collision for both normal play and --autoplay */
+    if (can_step_to(g, g->px + g->vx, g->pz, g->py)) g->px += g->vx;
+    if (can_step_to(g, g->px, g->pz + g->vz, g->py)) g->pz += g->vz;
+
+    if (!g->fly_cheat) g->vy -= 0.15625f;
+    if (g->floating && !g->on_ground && !g->fly_cheat && g->vy < -0.5f) {
+        g->vy = -0.5f;
     }
-    if (!g->fly_cheat) g->vy -= 0.65f;
-    if (hero_id == 2u && !g->on_ground && !g->fly_cheat &&
-        (g->pad.held & BT_PAD_B) && g->vy < -1.8f) {
-        g->vy = -1.8f;
-    }
+    float prev_py = g->py;
     g->py += g->vy;
 
     if (g->bmap.valid) {
@@ -772,20 +913,20 @@ static void step_playing(bt_game *g) {
     }
 
     int has_floor = 0;
-    float floor_y = query_world_floor_y(g, g->px, g->pz, g->py + 28.0f, &has_floor);
-    if (has_floor && g->py <= floor_y) {
+    float max_step_y = g->on_ground ? (prev_py + 24.0f) : (prev_py + 8.0f);
+    float floor_y = query_world_floor_y(g, g->px, g->pz, max_step_y, &has_floor);
+    if (g->vy <= 0.0f && has_floor && g->py <= floor_y && floor_y <= max_step_y) {
         g->py = floor_y;
         g->vy = 0.0f;
         g->on_ground = 1;
+        g->floating = 0;
+        g->air_c_presses = 0;
+        g->jump_from_c = 0;
     } else {
         g->on_ground = 0;
-        if (g->autoplay && !has_floor) {
-            /* Deterministic autoplay glides/hops across gaps toward the goal */
-            if (g->vy < 0.0f) g->vy = 0.0f;
-        }
         float pit_limit = (g->bmap.valid ? (float)g->bmap.min_y : 0.0f) - 120.0f;
         if (g->spawn_y - 380.0f > pit_limit) pit_limit = g->spawn_y - 380.0f;
-        if (g->py < pit_limit && !g->fly_cheat && !g->autoplay) {
+        if (g->py < pit_limit && !g->fly_cheat) {
             if (damage_hero(g)) return;
             g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
             g->vx = g->vy = g->vz = 0.0f;
@@ -804,7 +945,7 @@ static void step_playing(bt_game *g) {
     }
     float h_rad_x = (hbox.max_x - hbox.min_x) * 0.5f + 16.0f;
     float h_rad_z = (hbox.max_z - hbox.min_z) * 0.5f + 16.0f;
-    float h_tall  = (hbox.max_y - hbox.min_y);
+    float h_tall  = (hbox.max_y - hbox.min_y) * (g->crouching ? 0.55f : 1.0f);
 
     /* Sync Hero + Joypad to AI VM and step all -AICODE- bytecode scripts */
     g->ai_world.btn_held = g->pad.held;
@@ -860,12 +1001,15 @@ static void step_playing(bt_game *g) {
                 bt_ai_world_send_event(&g->ai_world, SP->vm_idx, 1);
             }
             if (SP->role == BT_AI_SPRING) {
-                g->vy = 18.0f;
+                g->vy = 9.0f;
                 g->on_ground = 0;
+                g->jump_from_c = 0;
+                g->floating = 0;
                 play_sfx(g, 0);
             } else if (SP->role == BT_AI_CHECKPOINT && !SP->triggered) {
                 SP->triggered = 1;
                 g->spawn_x = SP->x; g->spawn_y = SP->y; g->spawn_z = SP->z;
+                snap_to_bmap_grid(g, &g->spawn_x, &g->spawn_y, &g->spawn_z);
                 play_sfx(g, 3);
             } else if (SP->role == BT_AI_SWITCH && !SP->triggered) {
                 SP->triggered = 1;
@@ -888,11 +1032,58 @@ static void step_playing(bt_game *g) {
         if (dx < h_rad_x + 12.0f && dy < h_tall + 12.0f && dz < h_rad_z + 12.0f) {
             g->coins[i].collected = 1;
             g->coins_collected++;
+            g->save.coins++;
+            if (g->save.coins > 0u && (g->save.coins % 100u) == 0u) {
+                g->save.lives++;
+                play_sfx(g, 2);
+            }
             if ((g->coins[i].role == BT_AI_HEART || g->coins[i].role == BT_AI_BUGJUICE) && g->hp < 5) {
                 g->hp++;
             }
             g->save.score += (g->coins[i].role == BT_AI_HEART) ? 250u : 100u;
             play_sfx(g, 3);
+        }
+    }
+
+    for (int si = 0; si < BT_MAX_SPITS; ++si) {
+        bt_spit *spit = &g->spits[si];
+        if (!spit->active) continue;
+        spit->x += spit->vx;
+        spit->y += spit->vy;
+        spit->z += spit->vz;
+        spit->vy -= 0.08f;
+        spit->timer--;
+        int spit_hit_wall = 0;
+        if (g->bmap.valid &&
+            (spit->x < (float)g->bmap.min_x || spit->x > (float)g->bmap.max_x ||
+             spit->z < (float)g->bmap.min_z || spit->z > (float)g->bmap.max_z)) {
+            spit_hit_wall = 1;
+        } else {
+            int hw = 0;
+            float wf = query_world_floor_y(g, spit->x, spit->z, spit->y + 16.0f, &hw);
+            if (hw && wf > spit->y + 4.0f) spit_hit_wall = 1;
+        }
+        if (spit->timer <= 0 || spit_hit_wall) {
+            spit->active = 0;
+            continue;
+        }
+        for (int ei = 0; ei < g->enemy_count; ++ei) {
+            bt_enemy *E = &g->enemies[ei];
+            if (!E->alive) continue;
+            float sdx = fabsf(spit->x - E->x);
+            float sdz = fabsf(spit->z - E->z);
+            float sdy = fabsf(spit->y - (E->y + 20.0f));
+            if (sdx < 28.0f && sdz < 28.0f && sdy < 36.0f) {
+                E->hp--;
+                spit->active = 0;
+                play_sfx(g, 4);
+                if (E->hp <= 0) {
+                    E->alive = 0;
+                    g->enemies_defeated++;
+                    g->save.score += E->is_boss ? 2500u : 250u;
+                }
+                break;
+            }
         }
     }
 
@@ -939,9 +1130,10 @@ static void step_playing(bt_game *g) {
         if (dx < h_rad_x + ex_rad + attack_reach_bonus &&
             dz < h_rad_z + ez_rad + attack_reach_bonus &&
             dy < (h_tall + ey_tall) * 0.5f) {
-            if (g->vy < -0.5f || g->attack_timer > 0 || g->autoplay) {
+            if (g->vy < -0.5f || g->attack_timer > 0) {
                 E->hp--;
-                g->vy = 8.5f;
+                g->vy = 4.5f;
+                g->jump_from_c = 0;
                 play_sfx(g, 4);
                 if (E->hp <= 0) {
                     E->alive = 0;
@@ -1171,6 +1363,8 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
                 }
             } else if (g->pad.pressed & BT_PAD_C) {
                 bt_game_load_level(g, 56);
+            } else if (!g->autoplay && g->mode_timer >= 600u) {
+                bt_game_load_level(g, 56);
             }
             break;
 
@@ -1216,23 +1410,30 @@ void bt_game_render(bt_game *g) {
     static const char *const k_heroes[3] = { "BUG", "MAGGOT DOG", "SUPERFLY" };
 
     if (g->mode == BT_MODE_FMV && g->avi.rgba) {
-        fill_gradient(g->fb, 8, 12, 34, 4, 6, 18);
-        const bt_avi_entry *ae = bt_avi_get(g->current_avi_id);
-        char buf[96];
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 24, 52, BT_FB_W - 48, 132, 12, 18, 42, 215);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 92, 68, "BUG TOO! CUTSCENE", 120, 240, 110);
-        snprintf(buf, sizeof(buf), "FMV: %s", ae ? ae->filename : "AVI");
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 108, 92, buf, 255, 235, 110);
-        snprintf(buf, sizeof(buf), "AUDIO: DK3 44.1 KHZ STEREO");
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 74, 110, buf, 160, 215, 255);
-        unsigned total = g->avi.frame_count ? g->avi.frame_count : 1u;
-        unsigned bar_w = BT_FB_W - 88u;
-        unsigned fill_w = (g->avi.cur_frame * bar_w) / total;
-        if (fill_w > bar_w) fill_w = bar_w;
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 132, bar_w, 8, 30, 40, 70, 240);
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 132, fill_w, 8, 90, 230, 120, 245);
-        snprintf(buf, sizeof(buf), "FRAME %u / %u   START / ENTER = SKIP", g->avi.cur_frame, total);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 48, 152, buf, 240, 220, 120);
+        for (size_t i = 0; i < (size_t)BT_FB_W * BT_FB_H; ++i) {
+            g->fb[i * 4u + 0u] = 0u;
+            g->fb[i * 4u + 1u] = 0u;
+            g->fb[i * 4u + 2u] = 0u;
+            g->fb[i * 4u + 3u] = 255u;
+        }
+        int aw = (int)g->avi.width;
+        int ah = (int)g->avi.height;
+        int ox = ((int)BT_FB_W - aw) / 2;
+        int oy = ((int)BT_FB_H - ah) / 2;
+        for (int y = 0; y < ah; ++y) {
+            int dy = oy + y;
+            if (dy < 0 || dy >= (int)BT_FB_H) continue;
+            for (int x = 0; x < aw; ++x) {
+                int dx = ox + x;
+                if (dx < 0 || dx >= (int)BT_FB_W) continue;
+                const uint8_t *src = g->avi.rgba + ((size_t)y * (size_t)aw + (size_t)x) * 4u;
+                uint8_t *dst = g->fb + ((size_t)dy * BT_FB_W + (size_t)dx) * 4u;
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255u;
+            }
+        }
         return;
     }
 
@@ -1375,16 +1576,26 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_LEVSCORE) {
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 46, 252, 140, 10, 14, 30, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 58, "STAGE CLEAR!", 110, 255, 130);
+        if (g->hero_spr.valid) {
+            uint32_t hf = bt_sprite_seq_frame(&g->hero_spr, 0u, g->total_frames);
+            bt_sprite_blit(&g->hero_spr, hf, g->fb, BT_FB_W, BT_FB_H, 268, 166, 0.95f, 1);
+        }
+        for (int ai = 0; ai < g->actr_count && ai < 2; ++ai) {
+            if (g->actr_bank[ai].valid) {
+                uint32_t af = bt_sprite_seq_frame(&g->actr_bank[ai], 0u, g->total_frames);
+                bt_sprite_blit(&g->actr_bank[ai], af, g->fb, BT_FB_W, BT_FB_H, 48 + ai * 44, 166, 0.95f, 0);
+            }
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 34, 252, 132, 10, 14, 30, 175);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 46, "STAGE CLEAR!", 110, 255, 130);
         char buf[64];
         snprintf(buf, sizeof(buf), "COINS COLLECTED: %d / %d", g->coins_collected, g->coin_count);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 86, buf, 255, 230, 90);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 74, buf, 255, 230, 90);
         snprintf(buf, sizeof(buf), "ENEMIES CLEARED: %d", g->enemies_defeated);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 104, buf, 220, 230, 255);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 92, buf, 220, 230, 255);
         snprintf(buf, sizeof(buf), "TOTAL SCORE:     %u", g->save.score);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 122, buf, 140, 255, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 158, "PRESS START FOR NEXT STAGE", 255, 255, 180);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 110, buf, 140, 255, 220);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 144, "PRESS START FOR NEXT STAGE", 255, 255, 180);
         return;
     }
 
@@ -1399,15 +1610,22 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_CONTINUE) {
-        if (g->actr_count > 0 && g->actr_bank[0].valid) {
-            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
-            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 160, 96, 1.0f, 0);
+        for (int ai = 0; ai < g->actr_count && ai < 4; ++ai) {
+            if (g->actr_bank[ai].valid) {
+                uint32_t f = bt_sprite_seq_frame(&g->actr_bank[ai], 0u, g->total_frames);
+                bt_sprite_blit(&g->actr_bank[ai], f, g->fb, BT_FB_W, BT_FB_H,
+                               72 + ai * 58, 92, 0.90f, 0);
+            }
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 86, 224, 96, 8, 12, 26, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 118, 98, "CONTINUE?", 255, 225, 75);
+        int cd_num = 9 - (int)(g->mode_timer / 60u);
+        if (cd_num < 0) cd_num = 0;
+        char cdbuf[32];
+        snprintf(cdbuf, sizeof(cdbuf), "CONTINUE?  %d", cd_num);
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 104, 224, 92, 8, 12, 26, 190);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 108, 114, cdbuf, 255, 225, 75);
         static const char *const k_cont[2] = { "YES - RETRY STAGE", "NO  - GAME OVER" };
         for (int ci = 0; ci < 2; ++ci) {
-            int y = 124 + ci * 20;
+            int y = 138 + ci * 20;
             int sel = (ci == g->continue_cursor);
             if (sel) {
                 bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 60, y - 3, 200, 15, 38, 118, 215, 195);
@@ -1420,25 +1638,65 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_GAMEOVER) {
-        if (g->actr_count > 0 && g->actr_bank[0].valid) {
-            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
-            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 160, 108, 1.0f, 0);
+        for (int ai = 0; ai < g->actr_count && ai < 2; ++ai) {
+            if (g->actr_bank[ai].valid) {
+                uint32_t f = bt_sprite_seq_frame(&g->actr_bank[ai], 0u, g->total_frames);
+                bt_sprite_blit(&g->actr_bank[ai], f, g->fb, BT_FB_W, BT_FB_H,
+                               110 + ai * 100, 108, 1.0f, 0);
+            }
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 124, 232, 68, 12, 8, 14, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, 138, "GAME OVER", 255, 90, 90);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 68, 164, "PRESS START FOR TITLE SCREEN", 220, 220, 235);
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 44, 126, 232, 68, 12, 8, 14, 195);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, 140, "GAME OVER", 255, 90, 90);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 68, 166, "PRESS START FOR TITLE SCREEN", 220, 220, 235);
         return;
     }
 
-    /* BT_MODE_PLAYING: Z-buffer BMAP (FUN_06006ee0 culling) + .3DD models + APC actors + Hero */
+    /* BT_MODE_PLAYING: smooth camera follow + wall avoidance + Z-buffer BMAP + .3DD + APC actors + Hero */
+    float target_cx = g->px + sinf(g->cam_yaw) * 230.0f;
+    float target_cy = g->py + 105.0f;
+    float target_cz = g->pz - cosf(g->cam_yaw) * 230.0f;
+    if (!g->cam_init) {
+        g->cam_x = target_cx;
+        g->cam_y = target_cy;
+        g->cam_z = target_cz;
+        g->cam_init = 1;
+    } else {
+        g->cam_x += (target_cx - g->cam_x) * 0.25f;
+        g->cam_y += (target_cy - g->cam_y) * 0.20f;
+        g->cam_z += (target_cz - g->cam_z) * 0.25f;
+    }
+
     bt_bmap_camera cam;
     cam.yaw = g->cam_yaw;
     cam.pitch = -0.22f;
     cam.fov = 220.0f;
     cam.wireframe = g->wireframe;
-    cam.cam_x = g->px + sinf(g->cam_yaw) * 230.0f;
-    cam.cam_y = g->py + 105.0f;
-    cam.cam_z = g->pz - cosf(g->cam_yaw) * 230.0f;
+    cam.cam_x = g->cam_x;
+    cam.cam_y = g->cam_y;
+    cam.cam_z = g->cam_z;
+
+    /* Ensure camera never enters walls/terrain along hero-to-camera ray */
+    if (g->bmap.valid) {
+        for (int ri = 1; ri <= 4; ++ri) {
+            float t = (float)ri * 0.25f;
+            float rx = g->px + (cam.cam_x - g->px) * t;
+            float ry = (g->py + 40.0f) + (cam.cam_y - (g->py + 40.0f)) * t;
+            float rz = g->pz + (cam.cam_z - g->pz) * t;
+            int hw = 0;
+            float wf = query_world_floor_y(g, rx, rz, ry + 180.0f, &hw);
+            if (hw && wf > ry - 4.0f) {
+                if (wf + 28.0f > cam.cam_y && wf - ry < 96.0f) {
+                    cam.cam_y = wf + 28.0f;
+                } else {
+                    float pull = t - 0.20f;
+                    if (pull < 0.35f) pull = 0.35f;
+                    cam.cam_x = g->px + (cam.cam_x - g->px) * pull;
+                    cam.cam_z = g->pz + (cam.cam_z - g->pz) * pull;
+                    break;
+                }
+            }
+        }
+    }
 
     for (size_t i = 0; i < BT_FB_W * BT_FB_H; ++i) g->zbuf[i] = 1e9f;
     if (g->bmap.valid) {
@@ -1570,8 +1828,15 @@ void bt_game_render(bt_game *g) {
                 bt_sprite_blit_z(esp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
                                  (int)sx, (int)sy, depth, sc, eflip);
             } else {
-                int w = E->is_boss ? 26 : 16;
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - w / 2, (int)sy - w, w, w, 230, 60, 80, 235);
+                int emidx = -1;
+                const bt_model_3dd *em = bt_game_find_3dd_model(g, E->actor_id, &emidx);
+                if (em) {
+                    bt_model_3dd_render_z(em, &g->bmap, &cam, E->x, E->y, E->z,
+                                          g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+                } else {
+                    int w = E->is_boss ? 26 : 16;
+                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - w / 2, (int)sy - w, w, w, 230, 60, 80, 235);
+                }
             }
             if (E->is_boss) {
                 bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 20, (int)sy - 48, E->hp * 8, 5, 255, 70, 70, 240);
@@ -1601,6 +1866,17 @@ void bt_game_render(bt_game *g) {
         }
         if (g->attack_timer > 0) {
             bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 20, (int)sy - 26, 40, 4, 255, 245, 90, 220);
+        }
+    }
+
+    for (int si = 0; si < BT_MAX_SPITS; ++si) {
+        if (!g->spits[si].active) continue;
+        if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, g->spits[si].x, g->spits[si].y, g->spits[si].z,
+                            &sx, &sy, &depth) && depth < 1100.0f) {
+            int r = (int)(900.0f / depth);
+            if (r < 3) r = 3;
+            if (r > 9) r = 9;
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - r, (int)sy - r, r * 2, r * 2, 130, 255, 80, 245);
         }
     }
 
@@ -1638,7 +1914,7 @@ void bt_game_render(bt_game *g) {
                                 sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
         }
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 12, BT_FB_H - 18, BT_FB_W - 24, 14, 0, 0, 0, 185);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 18, BT_FB_H - 15,
-                            "WASD/PAD:MOVE X:JUMP Z:ATK Q/E:CAM", 200, 220, 255);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 12, BT_FB_H - 15,
+                            "WASD:MOVE C:JUMP/FLT A/B:SPIT Z:RUN L/R:CROUCH", 200, 220, 255);
     }
 }

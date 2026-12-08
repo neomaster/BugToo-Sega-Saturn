@@ -183,7 +183,7 @@ int main(void) {
         return 1;
     }
 
-    /* 3-Hero speed & SuperFly hover-glide check */
+    /* 3-Hero speed & double-C float check (all 3 heroes) */
     g->save.hero = 0u; /* BUG */
     bt_game_step(g, BT_PAD_RIGHT);
     float bug_spd2 = g->vx * g->vx + g->vz * g->vz;
@@ -194,13 +194,26 @@ int main(void) {
         fprintf(stderr, "Maggot Dog rush speed mismatch (bug2=%.2f md2=%.2f)\n", bug_spd2, md_spd2);
         return 1;
     }
-    g->save.hero = 2u; /* SUPERFLY */
-    g->on_ground = 0;
-    g->vy = -5.0f;
-    bt_game_step(g, BT_PAD_B);
-    if (g->vy < -1.85f) {
-        fprintf(stderr, "SuperFly hover-glide did not clamp vy (vy=%.2f)\n", g->vy);
-        return 1;
+    for (unsigned hi = 0u; hi < 3u; ++hi) {
+        g->save.hero = hi;
+        g->py = g->spawn_y + 150.0f;
+        g->on_ground = 0;
+        g->coyote_timer = 0;
+        g->floating = 0;
+        g->air_c_presses = 0;
+        g->vy = -5.0f;
+        bt_game_step(g, BT_PAD_C);
+        bt_game_step(g, 0u);
+        bt_game_step(g, BT_PAD_C);
+        if (!g->floating || g->vy < -0.55f) {
+            fprintf(stderr, "Hero %u double-C float failed (floating=%d vy=%.2f)\n", hi, g->floating, g->vy);
+            return 1;
+        }
+        g->floating = 0;
+        g->py = g->spawn_y;
+        g->on_ground = 1;
+        g->vy = 0.0f;
+        bt_game_step(g, 0u);
     }
 
     /* BT_AI_HAZARD contact damage + invuln_timer protection */
@@ -442,7 +455,7 @@ int main(void) {
         g->py = top_y + 12.0f;
         g->vy = 0.0f;
         g->on_ground = 0;
-        for (int f = 0; f < 10; ++f) {
+        for (int f = 0; f < 20; ++f) {
             bt_game_step(g, 0u);
             if (g->on_ground) break;
         }
@@ -520,26 +533,100 @@ int main(void) {
         }
     }
 
-    /* Verify interactive non-autoplay gameplay controls in DESERT 1 */
+    /* Verify interactive non-autoplay gameplay controls & 30Hz physics parity in DESERT 1 */
     g->autoplay = 0;
+    g->save.hero = 0u;
     if (bt_game_load_level(g, 1) != 0) return 1;
+    if (g->px != 2272.0f || g->py != 256.0f || g->pz != 128.0f) {
+        fprintf(stderr, "DESERT1 spawn mismatch: (%.1f, %.1f, %.1f)\n", g->px, g->py, g->pz);
+        return 1;
+    }
     bt_game_step(g, BT_PAD_A); /* skip LOADING */
     if (g->mode != BT_MODE_PLAYING) {
         fprintf(stderr, "DESERT 1 did not enter PLAYING\n");
         return 1;
     }
     bt_game_step(g, 0u);
+
+    /* Physics parity: held C jump ~= +99 u in ~36f (~72f airborne) */
+    float y0 = g->py;
+    float max_dy = 0.0f;
+    int peak_f = 0;
+    int air_f = 0;
+    for (int f = 0; f < 90; ++f) {
+        bt_game_step(g, BT_PAD_C);
+        float dy = g->py - y0;
+        if (dy > max_dy) { max_dy = dy; peak_f = f + 1; }
+        if (!g->on_ground) air_f++;
+        else if (f > 5) break;
+    }
+    if (max_dy < 95.0f || max_dy > 103.0f || peak_f < 33 || peak_f > 39 || air_f < 68 || air_f > 76) {
+        fprintf(stderr, "Held C jump parity failed: max_dy=%.2f peak_f=%d air_f=%d\n", max_dy, peak_f, air_f);
+        return 1;
+    }
+
+    /* Physics parity: tap C jump (2 frames) ~= +40 u (~48f airborne) */
+    bt_game_step(g, 0u);
+    float tap_y0 = g->py;
+    float tap_max_dy = 0.0f;
+    int tap_air_f = 0;
+    for (int f = 0; f < 70; ++f) {
+        bt_game_step(g, (f < 2) ? BT_PAD_C : 0u);
+        float dy = g->py - tap_y0;
+        if (dy > tap_max_dy) tap_max_dy = dy;
+        if (!g->on_ground) tap_air_f++;
+        else if (f > 5) break;
+    }
+    if (tap_max_dy < 35.0f || tap_max_dy > 48.0f || tap_air_f < 40 || tap_air_f > 54) {
+        fprintf(stderr, "Tap C jump parity failed: max_dy=%.2f air_f=%d\n", tap_max_dy, tap_air_f);
+        return 1;
+    }
+
+    /* Physics parity: 60f walk (30f right + 30f left) ~= 180 u */
+    bt_game_step(g, 0u);
+    float x0 = g->px;
+    for (int f = 0; f < 30; ++f) bt_game_step(g, BT_PAD_RIGHT);
+    float x1 = g->px;
+    for (int f = 0; f < 30; ++f) bt_game_step(g, BT_PAD_LEFT);
+    float walk_dist = (x1 - x0) + (x1 - g->px);
+    if (walk_dist < 175.0f || walk_dist > 185.0f) {
+        fprintf(stderr, "60f walk parity failed: dist=%.2f (expected ~180.0)\n", walk_dist);
+        return 1;
+    }
+
+    /* 100 collectibles -> +1 life */
+    if (g->coin_count > 0) {
+        g->save.coins = 99u;
+        uint32_t lives_before = g->save.lives;
+        g->coins[0].collected = 0;
+        g->coins[0].x = g->px;
+        g->coins[0].y = g->py + 16.0f;
+        g->coins[0].z = g->pz;
+        bt_game_step(g, 0u);
+        if (g->save.lives != lives_before + 1u) {
+            fprintf(stderr, "100 collectibles -> +1 life failed: %u -> %u\n", lives_before, g->save.lives);
+            return 1;
+        }
+    }
+
+    /* Crouch (L/R), Spit (A/B), and Camera (X/Y) */
+    bt_game_step(g, BT_PAD_L);
+    if (!g->crouching) {
+        fprintf(stderr, "L crouch failed\n");
+        return 1;
+    }
+    bt_game_step(g, 0u);
     float yaw0 = g->cam_yaw;
-    bt_game_step(g, BT_PAD_B | BT_PAD_R); /* jump + rotate camera */
+    bt_game_step(g, BT_PAD_RIGHT | BT_PAD_C | BT_PAD_Y); /* jump + face right + rotate camera */
     if (g->on_ground || g->vy <= 0.0f || !(g->cam_yaw > yaw0)) {
         fprintf(stderr, "Interactive jump/cam failed (ground=%d vy=%.2f yaw=%.2f->%.2f)\n",
                 g->on_ground, g->vy, yaw0, g->cam_yaw);
         return 1;
     }
-    bt_game_step(g, BT_PAD_A); /* mid-air tail bounce + attack */
-    if (!g->air_bounce_used || g->attack_timer <= 0) {
-        fprintf(stderr, "Mid-air tail bounce failed (used=%d atk=%d)\n",
-                g->air_bounce_used, g->attack_timer);
+    bt_game_step(g, BT_PAD_A); /* mid-air tail bounce + spit projectile */
+    if (!g->air_bounce_used || g->attack_timer <= 0 || !g->spits[0].active) {
+        fprintf(stderr, "Mid-air tail bounce/spit failed (used=%d atk=%d spit=%d)\n",
+                g->air_bounce_used, g->attack_timer, g->spits[0].active);
         return 1;
     }
     bt_game_step(g, BT_PAD_START);
