@@ -111,6 +111,20 @@ static const int k_campaign[BT_CAMPAIGN_STAGES] = {
     47, 48, 59, 60   /* Psych World (Cicada Night Fever) */
 };
 
+static const int k_campaign_full[BT_CAMPAIGN_FULL_STAGES] = {
+    41, 10, 11, 12, 57,  /* Haunted House Hub + stages (Weevil Dead 2) */
+    40,  1,  2,  3,  5,  /* Ancient Ruins Hub + stages (Lawrence of Arachnia) */
+    42, 15, 19, 17,  7,  /* Outer Space Hub + stages (Antennae Day 4) */
+    43, 27, 28, 29, 30,  /* Karnival Hub + stages (Flee Wee's) */
+    44, 34, 35, 51, 58,  /* Water Spa Hub + stages (Swatterworld) */
+    45, 47, 48, 59, 60   /* Psych World Hub + stages (Cicada Night Fever) */
+};
+
+static const bt_level_spawn_hint k_spawn_hints[] = {
+    /* DESERT1: Saturn original spawns at (2272, 256, 128) on BMAP floor */
+    { 1, 1, 2272.0f, 256.0f, 128.0f, 0, 0.0f, 0.0f }
+};
+
 static int ci_eq(const char *a, const char *b) {
     while (*a && *b) {
         if (toupper((unsigned char)*a) != toupper((unsigned char)*b)) return 0;
@@ -146,4 +160,16 @@ const bt_world_def *bt_world_get(int world_id) {
 const int *bt_campaign_order(int *out_count) {
     if (out_count) *out_count = BT_CAMPAIGN_STAGES;
     return k_campaign;
+}
+
+const int *bt_campaign_full_order(int *out_count) {
+    if (out_count) *out_count = BT_CAMPAIGN_FULL_STAGES;
+    return k_campaign_full;
+}
+
+const bt_level_spawn_hint *bt_level_spawn_get(int level_id) {
+    for (size_t i = 0; i < sizeof(k_spawn_hints) / sizeof(k_spawn_hints[0]); ++i) {
+        if (k_spawn_hints[i].level_id == level_id) return &k_spawn_hints[i];
+    }
+    return NULL;
 }

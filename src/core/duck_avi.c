@@ -250,11 +250,11 @@ static void tm1_build_cb(tm1_cb_entry cb[256]) {
     size_t p = 0;
     for (int i = 0; i < 256; ++i) {
         uint8_t nibbles = tm1_cb_raw[p++];
-        uint8_t cnt = (uint8_t)(nibbles / 2u);
+        size_t cnt = (size_t)(nibbles / 2u);
         if (cnt > 4u) cnt = 4u;
-        cb[i].count = cnt;
+        cb[i].count = (uint8_t)cnt;
         size_t nbytes = ((size_t)nibbles + 1u) / 2u;
-        for (uint8_t k = 0; k < cnt; ++k) {
+        for (size_t k = 0; k < cnt && k < 4u; ++k) {
             uint8_t b = tm1_cb_raw[p + k];
             cb[i].pairs[k][0] = (uint8_t)(b >> 4);
             cb[i].pairs[k][1] = (uint8_t)(b & 0x0Fu);

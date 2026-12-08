@@ -287,15 +287,27 @@ static int test_map_hid(void) {
                                          8, 0, 7, 128, 0, 255, 128, 0, 255, 200u, 200u),
                    BT_PAD_A | BT_PAD_C | BT_PAD_Y | BT_PAD_Z | BT_PAD_L | BT_PAD_R,
                    "sony Square+Circle+Tri+Share+triggers") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_SONY, (1u << 4) | (1u << 5) | (1u << 10),
+                                         8, 0, 7, 128, 0, 255, 128, 0, 255, 0u, 0u),
+                   BT_PAD_L | BT_PAD_R | BT_PAD_Z,
+                   "sony L1+R1+L3(Z)") != 0) return 1;
 
     /* Nintendo Switch Pro: B(bit 0)->B, A(bit 1)->C, Y(bit 2)->A, X(bit 3)->Y,
-       -(bit 8)->Z, +(bit 9)->START */
+       -/L3(bit 8/10)->Z, +(bit 9)->START */
     if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_NINTENDO, (1u << 0) | (1u << 2) | (1u << 9),
                                          8, 0, 7, 32768, 0, 65535, 32768, 0, 65535, 0u, 0u),
                    BT_PAD_B | BT_PAD_A | BT_PAD_START, "nintendo B+Y+Plus") != 0) return 1;
     if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_NINTENDO, (1u << 1) | (1u << 3) | (1u << 8),
                                          8, 0, 7, 32768, 0, 65535, 32768, 0, 65535, 0u, 0u),
                    BT_PAD_C | BT_PAD_Y | BT_PAD_Z, "nintendo A+X+Minus") != 0) return 1;
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_NINTENDO, (1u << 6) | (1u << 7) | (1u << 10),
+                                         8, 0, 7, 32768, 0, 65535, 32768, 0, 65535, 0u, 0u),
+                   BT_PAD_L | BT_PAD_R | BT_PAD_Z, "nintendo ZL+ZR+L3(Z)") != 0) return 1;
+
+    /* Generic HID: L/R/Z/Start */
+    if (expect_u32(bt_host_input_map_hid(BT_HID_PROFILE_GENERIC, (1u << 4) | (1u << 5) | (1u << 8),
+                                         8, 0, 7, 128, 0, 255, 128, 0, 255, 0u, 0u),
+                   BT_PAD_L | BT_PAD_R | BT_PAD_Z, "generic L+R+Z") != 0) return 1;
 
     /* Hat switch 0..7 + neutral 8 */
     static const struct { int32_t hat; uint32_t want; } hats07[] = {

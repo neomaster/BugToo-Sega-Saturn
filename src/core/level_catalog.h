@@ -16,6 +16,7 @@
 #define BT_AVI_COUNT   10
 #define BT_WORLD_COUNT 6
 #define BT_CAMPAIGN_STAGES 24
+#define BT_CAMPAIGN_FULL_STAGES 30
 
 typedef enum {
     BT_KIND_META      = 0, /* LEGALS, TITLE, CONTINUE, GAMEOVER, LEVSCORE, CHEAT */
@@ -60,12 +61,27 @@ typedef struct {
     int stages[4]; /* 3 main stages + boss */
 } bt_world_def;
 
-const bt_level_entry *bt_level_get(int id);
-const bt_level_entry *bt_level_find_by_bff(const char *bff_name);
-const bt_avi_entry   *bt_avi_get(int id);
-const bt_world_def   *bt_world_get(int world_id);
+typedef struct {
+    int level_id;
+    int has_spawn;
+    float spawn_x;
+    float spawn_y;
+    float spawn_z;
+    int has_camera;
+    float cam_yaw;
+    float cam_dist;
+} bt_level_spawn_hint;
+
+const bt_level_entry      *bt_level_get(int id);
+const bt_level_entry      *bt_level_find_by_bff(const char *bff_name);
+const bt_avi_entry        *bt_avi_get(int id);
+const bt_world_def        *bt_world_get(int world_id);
+const bt_level_spawn_hint *bt_level_spawn_get(int level_id);
 
 /* Returns the ordered 24-stage main campaign list (4 stages x 6 worlds). */
 const int *bt_campaign_order(int *out_count);
+
+/* Returns the ordered 30-entry Saturn campaign list (hub + 4 stages x 6 worlds). */
+const int *bt_campaign_full_order(int *out_count);
 
 #endif

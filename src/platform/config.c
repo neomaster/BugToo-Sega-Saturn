@@ -35,7 +35,14 @@ void bt_config_defaults(bt_config *c) {
     char udir[BT_PATH_MAX];
     bt_config_user_dir(udir, sizeof(udir));
     snprintf(c->save_dir, sizeof(c->save_dir), "%s", udir);
-    snprintf(c->config_path, sizeof(c->config_path), "%s\\bugtoo.ini", udir);
+    static const char k_ini_suffix[] = "\\bugtoo.ini";
+    size_t ulen = strlen(udir);
+    size_t slen = sizeof(k_ini_suffix) - 1u;
+    if (ulen + slen >= sizeof(c->config_path)) {
+        ulen = sizeof(c->config_path) - slen - 1u;
+    }
+    memcpy(c->config_path, udir, ulen);
+    memcpy(c->config_path + ulen, k_ini_suffix, slen + 1u);
     c->music_on = 1;
     c->stereo_on = 1;
     c->volume = BT_CONFIG_VOLUME_MAX;

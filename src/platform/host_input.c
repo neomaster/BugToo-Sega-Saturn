@@ -259,7 +259,7 @@ uint32_t bt_host_input_map_hid(bt_hid_profile profile, uint32_t buttons_mask,
             if (buttons_mask & (1u << 3))  out |= BT_PAD_Y;     /* Triangle */
             if (buttons_mask & ((1u << 4) | (1u << 6))) out |= BT_PAD_L; /* L1/L2 */
             if (buttons_mask & ((1u << 5) | (1u << 7))) out |= BT_PAD_R; /* R1/R2 */
-            if (buttons_mask & (1u << 8))  out |= BT_PAD_Z;     /* Share/Create */
+            if (buttons_mask & ((1u << 8) | (1u << 10))) out |= BT_PAD_Z; /* Share/Create or L3 */
             if (buttons_mask & (1u << 9))  out |= BT_PAD_START; /* Options */
             if (buttons_mask & ((1u << 12) | (1u << 13))) out |= BT_PAD_X;
             break;
@@ -271,7 +271,7 @@ uint32_t bt_host_input_map_hid(bt_hid_profile profile, uint32_t buttons_mask,
             if (buttons_mask & (1u << 3))  out |= BT_PAD_Y;     /* X (top) */
             if (buttons_mask & ((1u << 4) | (1u << 6))) out |= BT_PAD_L; /* L/ZL */
             if (buttons_mask & ((1u << 5) | (1u << 7))) out |= BT_PAD_R; /* R/ZR */
-            if (buttons_mask & (1u << 8))  out |= BT_PAD_Z;     /* - */
+            if (buttons_mask & ((1u << 8) | (1u << 10))) out |= BT_PAD_Z; /* - or L3 */
             if (buttons_mask & (1u << 9))  out |= BT_PAD_START; /* + */
             if (buttons_mask & ((1u << 12) | (1u << 13))) out |= BT_PAD_X;
             break;
@@ -284,7 +284,7 @@ uint32_t bt_host_input_map_hid(bt_hid_profile profile, uint32_t buttons_mask,
             if (buttons_mask & (1u << 3))  out |= BT_PAD_X;
             if (buttons_mask & ((1u << 4) | (1u << 6))) out |= BT_PAD_L;
             if (buttons_mask & ((1u << 5) | (1u << 7))) out |= BT_PAD_R;
-            if (buttons_mask & (1u << 8))  out |= BT_PAD_Z;
+            if (buttons_mask & ((1u << 8) | (1u << 10))) out |= BT_PAD_Z;
             if (buttons_mask & (1u << 9))  out |= BT_PAD_START;
             break;
     }
