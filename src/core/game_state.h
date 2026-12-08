@@ -53,7 +53,7 @@ typedef struct {
 typedef void (*bt_audio_cb)(const bt_audio_cmd *cmd, void *user);
 
 #define BT_MAX_COINS      512
-#define BT_MAX_ENEMIES    128
+#define BT_MAX_ENEMIES    256
 #define BT_MAX_ACTR_PACKS 48
 #define BT_MAX_HERO_PACKS 16
 #define BT_MAX_3DD_MODELS 32
@@ -149,6 +149,7 @@ typedef struct {
     bt_sprite_pack hero_spr;
     bt_sprite_pack hero_packs[BT_MAX_HERO_PACKS];
     int hero_pack_count;
+    int active_hero_pack_count;
     bt_sprite_pack actr_bank[BT_MAX_ACTR_PACKS];
     int actr_count;
     bt_model_3dd model_bank[BT_MAX_3DD_MODELS];
@@ -190,7 +191,11 @@ typedef struct {
     int flip_x;
     int hp;
     int invuln_timer;
+    int crush_timer;
     int attack_timer;
+    float grid_dir_x, grid_dir_z;
+    int16_t stage_spawns[BT_LEVEL_COUNT][3];
+    uint8_t stage_spawn_valid[BT_LEVEL_COUNT];
     bt_spit spits[BT_MAX_SPITS];
     uint32_t anim_tick;
     int paused;
