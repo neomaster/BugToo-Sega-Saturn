@@ -277,3 +277,25 @@
   - Ajustada a física em `step_playing` para paridade Saturn **30 Hz** (spit/float/crouch), spawn em `DESERT1`, limites de entidades **512/128/256**, renderização FMV/menu e navegação de *autoplay* compatível tanto com `HAUNTED 1` (fase 1 do Saturn) quanto com `DESERT 1`.
 - **Verificação Pós-Edição Final (commit `33b4343`)**:
   - Build MSVC `/MT /W4 /WX` **0 warnings**; **15/15 CTest** aprovados; `btverify --scan-assets` **97/97** (`70/70` BFF, `10/10` AVI); `bugtoo --check --autoplay --mute` aprovado.
+
+---
+
+## §20 — Sprint 11: Paridade de Movimento em Grade 64u, Câmera Anti-Oclusão, Hubs, BUG CRUSH, Códigos de Pausa e HUD Saturn
+
+- **Física 64u, Raycast BMAP, Spawns `0.BIN`, 2-C Float & `KARNIV3` (commit `d488dd5`, `src/core/bmap.c/.h`, `src/core/game_state.c/.h`)**:
+  - Movimento com *snap* em grade de **64u**, flutuação **2-C** (*2-C float*) e ampliação de `BT_MAX_ENEMIES=256` para comportar os **178** inimigos de `KARNIV3`.
+  - Adicionados `bt_bmap_raycast` e `bt_bmap_wall_blocked` em `bmap.c/.h` para câmera 3D anti-oclusão e colisão de parede (validada em parede de `DESERT1` em `x=2336`).
+  - Carregamento da tabela de spawn por fase a partir de `0.BIN @ 0x06046340` (incluindo `HAUNTED1 (32,128,288)`), além de `hero_packs[]` e sequência/aviso `BUG CRUSH`.
+- **HID `BT_PAD_Z`, Hubs na Campanha & Correções GCC `-Werror` (commit `4b329d7`, `src/platform/host_input.c`, `src/platform/config.c`, `src/core/duck_avi.c`, `src/core/level_catalog.c/.h`, `tests/test_host_input.c`, `tests/test_level_catalog.c`)**:
+  - Mapeamento HID de `BT_PAD_Z` nos perfis Sony (`0x054C`), Nintendo (`0x057E`) e HID genérico.
+  - Fluxo completo de **30 estágios** iniciando pelos hubs via `bt_campaign_full_order()`.
+  - Correções de compatibilidade GCC `-Werror` em `duck_avi.c`, `config.c` e `tests/test_game_state.c`.
+- **Polimento UI/HUD Saturn, Códigos de Pausa & Autoplay `DESERT1` (commit `8a75470`, `src/core/game_state.c/.h`, `tests/test_game_state.c`)**:
+  - Menu Title de 2 itens (`START GAME`/`OPTIONS`), seleção `1 PLAYER`/`2 PLAYERS`, aviso `"SAVE GAME FILE CREATED"`, remoção de textos de debug e `GAMEOVER` com `theend.spr` + `bugass.spr`.
+  - Suporte a todos os **19** códigos de pausa originais de `0.BIN` (incluindo `LAZYWEASEL`).
+  - HUD estilo Saturn no canto inferior esquerdo/direito sem barra superior nem caixas de debug, e ajuste de *autoplay* em `DESERT1`.
+- **Verificação Pós-Edição Final (commit `8a75470` / `main`)**:
+  - Build limpo MSVC x64 Release `/W4 /WX`: **53/53** alvos, **0** warnings.
+  - **CTest**: **15/15** aprovados (`3.34 sec`).
+  - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
+  - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
