@@ -299,3 +299,24 @@
   - **CTest**: **15/15** aprovados (`3.34 sec`).
   - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
   - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
+
+---
+
+## §21 — Sprint 12: Paridade Visual Saturn (Hubs, Título, Select Hero, Pausa, HUD com Sprites, Câmera e Boot `LEGALS.BFF`)
+
+- **Animações `.SEQ` Reais, Câmera Anti-Zoom & Direção Relativa à Câmera (commits `cd6ad80`, `0df4865`, `src/core/bmap.c/.h`, `src/core/game_state.c`, `docs/rea-bugtoo-pe-imports-v14.json`)**:
+  - `current_hero_frame` passou a usar os índices reais de `.SEQ` (`3..5` walk, `15..17` run, `6..8` jump, `12..14` spit, `18..20` float, `23..25` crouch) com `dir_off` relativo à câmera (`v_fwd`/`v_side` via `cam_yaw`).
+  - Adicionado `bt_bmap_raycast_walls` em `bmap.c/.h` para evitar zoom súbito em pisos/props, com enquadramento da câmera em `+78.0f` e `pitch=-0.14f`.
+  - Registrado envelope REA PE-imports v14 (`docs/rea-bugtoo-pe-imports-v14.json`).
+- **Paridade Saturn em Hubs, Título, Select Hero, Pausa e HUD com Sprites Reais (commit `886f0d8`, `src/core/game_state.c/.h`, `tests/test_game_state.c`)**:
+  - **Hubs (`BT_KIND_WORLD_SEL`)**: HUD suprimido no hub, fundo VDP2 `BACK` do castelo centralizado, `HauntFce.spr`/`HauntJaw.spr` renderizados no arco do hub e entrada direta no estágio ao confirmar próximo ao marcador (`flags == 1`).
+  - **Título, Select Hero e Pausa**: `TITLE` com heróis sobre `B u g` sem caixa opaca; tela dedicada `SELECT HERO:` com `titldrop.bgr` + `PLAYER 1`/`PLAYER 2`; overlay de pausa com `Pause.spr` sem caixa opaca central.
+  - **HUD em Jogo**: uso de sprites reais (`lifeicon`/`lifemag`/`lifesup` + sprites de coletáveis) no lugar de placeholders geométricos.
+- **Boot `LEGALS.BFF` Animado, `rtalogo.snd` e Timeout `560f` (commit `1a12372`, `src/core/game_state.c`, `tests/test_game_state.c`)**:
+  - `BT_MODE_LEGALS` reproduz a animação de 61 frames de `rtlogo.spr` (`bt_sprite_seq_frame` com `mode_timer`), decodifica e toca o SFX *one-shot* `rtalogo.snd` (`20484` Hz PCM8, tag `"ONE\0"`) e estende o timeout automático para `560` frames.
+- **Verificação Pós-Edição Final (commit `1a12372`)**:
+  - Build limpo MSVC x64 Release `/MT /W4 /WX`: **53/53** alvos, **0** warnings.
+  - **CTest**: **15/15** aprovados (`3.54 sec`).
+  - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
+  - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=3 duckplay=1 apc=1 actr=23 score=1000`.
+  - **REA PE-imports v15** (`docs/rea-bugtoo-pe-imports-v15.json`): `ev_150a036bd89a47d6f5fd4cda560d6e95d22ca4807cb6a948da5a05d896392328`.
