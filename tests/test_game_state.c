@@ -809,6 +809,44 @@ int main(void) {
     bt_game_render(g);
     if (!frame_has_nonblack(g->fb)) return 1;
 
+    /* LEGALS boot: rtalogo.snd SFX (non-autoplay), 560f timeout, animated render, and immediate skip */
+    g->autoplay = 1;
+    int sfx_auto_before = spy.sfx_calls;
+    if (bt_game_load_level(g, 70) != 0) return 1;
+    if (spy.sfx_calls != sfx_auto_before) {
+        fprintf(stderr, "LEGALS autoplay=1 unexpectedly triggered play_sfx\n");
+        return 1;
+    }
+    g->autoplay = 0;
+    int sfx_legals_before = spy.sfx_calls;
+    if (bt_game_load_level(g, 70) != 0) return 1;
+    if (g->mode != BT_MODE_LEGALS || spy.sfx_calls != sfx_legals_before + 1) {
+        fprintf(stderr, "LEGALS non-autoplay did not trigger rtalogo.snd SFX (mode=%d sfx=%d->%d)\n",
+                (int)g->mode, sfx_legals_before, spy.sfx_calls);
+        return 1;
+    }
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) return 1;
+    for (int f = 0; f < 560; ++f) {
+        bt_game_step(g, 0u);
+        if (g->mode != BT_MODE_LEGALS) {
+            fprintf(stderr, "LEGALS timed out early at frame %d (mode=%d)\n", f + 1, (int)g->mode);
+            return 1;
+        }
+    }
+    bt_game_render(g);
+    bt_game_step(g, 0u); /* frame 561 -> mode_timer > 560u */
+    if (g->mode != BT_MODE_FMV) {
+        fprintf(stderr, "LEGALS did not transition to FMV after 560f timeout (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+    if (bt_game_load_level(g, 70) != 0) return 1;
+    bt_game_step(g, BT_PAD_START);
+    if (g->mode != BT_MODE_FMV) {
+        fprintf(stderr, "LEGALS did not skip immediately on START (mode=%d)\n", (int)g->mode);
+        return 1;
+    }
+
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {
         fprintf(stderr, "Audio spy missing expected events: cdda=%d sfx=%d avi=%d stop=%d\n",

@@ -553,6 +553,28 @@ int bt_game_load_level(bt_game *g, int level_id) {
     const bt_bff_chunk *sndd_ch = bt_bff_find(&g->bff, "SNDD", 0);
     if (sndd_ch) {
         bt_sndd_load(sndd_ch, &g->sndd);
+        /* One-shot streamed .snd (e.g. LEGALS.BFF rtalogo.snd: 'D',0,0,0 ... rate @ +0x10, "ONE\0" @ +0x14) */
+        if (g->sndd.clip_count == 0 && sndd_ch->count > 0 &&
+            sndd_ch->items[0] && sndd_ch->sizes[0] > 0x30u) {
+            const uint8_t *it = sndd_ch->items[0];
+            size_t sz = sndd_ch->sizes[0];
+            const uint8_t *hdr = it + 0x18u;
+            if (hdr[0] == 'D' && hdr[1] == 0u && hdr[2] == 0u && hdr[3] == 0u &&
+                memcmp(hdr + 0x14u, "ONE\0", 4) == 0) {
+                unsigned rate = ((unsigned)hdr[0x10u] << 24) | ((unsigned)hdr[0x11u] << 16) |
+                                ((unsigned)hdr[0x12u] << 8)  | (unsigned)hdr[0x13u];
+                if (rate < 8000u || rate > 44100u) rate = 20484u;
+                size_t pcm_len = sz - 0x30u;
+                int8_t *pcm = (int8_t *)malloc(pcm_len);
+                if (pcm) {
+                    memcpy(pcm, it + 0x30u, pcm_len);
+                    g->sndd.clips[0].pcm8 = pcm;
+                    g->sndd.clips[0].length = pcm_len;
+                    g->sndd.clips[0].sample_rate = rate;
+                    g->sndd.clip_count = 1;
+                }
+            }
+        }
     }
 
     if (g->music_on && lev->cdda_track >= 2) {
@@ -568,6 +590,7 @@ int bt_game_load_level(bt_game *g, int level_id) {
 
     if (level_id == 70) {
         g->mode = BT_MODE_LEGALS;
+        if (!g->autoplay) play_sfx(g, 0);
     } else if (level_id == 18) {
         g->mode = BT_MODE_TITLE;
         g->title_stage = 0;
@@ -1548,7 +1571,7 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
 
     switch (g->mode) {
         case BT_MODE_LEGALS:
-            if (g->mode_timer > (g->autoplay ? 18u : 120u) ||
+            if (g->mode_timer > (g->autoplay ? 18u : 560u) ||
                 (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B | BT_PAD_C))) {
                 bt_game_start_avi(g, 0, BT_MODE_TITLE, 18);
             }
@@ -1882,7 +1905,8 @@ void bt_game_render(bt_game *g) {
 
     if (g->mode == BT_MODE_LEGALS) {
         if (g->actr_count > 0) {
-            bt_sprite_blit(&g->actr_bank[0], 0, g->fb, BT_FB_W, BT_FB_H, 160, 160, 1.0f, 0);
+            uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->mode_timer);
+            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 160, 160, 1.0f, 0);
         }
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 18, 184, 284, 36, 0, 0, 0, 180);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 34, 190, "BUG TOO! (USA) MK-81040 V1.000", 255, 230, 90);
