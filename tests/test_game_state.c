@@ -733,6 +733,82 @@ int main(void) {
         return 1;
     }
 
+    /* Hub parity: HAUNTSEL.BFF (41) hides HUD, has HauntFce/HauntJaw, and confirms near marker into stage */
+    if (bt_game_load_level(g, 41) != 0) return 1;
+    for (int f = 0; f < 8; ++f) bt_game_step(g, (f == 1) ? BT_PAD_A : 0u);
+    if (g->mode != BT_MODE_PLAYING) {
+        fprintf(stderr, "HAUNTSEL failed to enter BT_MODE_PLAYING\n");
+        return 1;
+    }
+    if (!bt_game_find_actor_sprite(g, 84u) || !bt_game_find_actor_sprite(g, 182u) ||
+        !bt_game_find_actor_sprite(g, 149u)) {
+        fprintf(stderr, "HAUNTSEL missing HauntFce/HauntJaw/Pause sprites\n");
+        return 1;
+    }
+    int found_fce = 0, marker_idx = -1;
+    for (int i = 0; i < g->stage_prop_count; ++i) {
+        if (g->stage_props[i].actor_id == 84u) found_fce = 1;
+        if (g->stage_props[i].actor_id == 243u && g->stage_props[i].flags == 1u) marker_idx = i;
+    }
+    if (!found_fce || marker_idx < 0) {
+        fprintf(stderr, "HAUNTSEL missing HauntFce prop or SCENE 1 marker (fce=%d marker=%d)\n",
+                found_fce, marker_idx);
+        return 1;
+    }
+    g->show_hud = 1;
+    bt_game_render(g);
+    uint8_t hub_bl = g->fb[(size_t)(BT_FB_H - 16) * BT_FB_W * 4u + 20u * 4u];
+    g->show_hud = 0;
+    bt_game_render(g);
+    if (hub_bl != g->fb[(size_t)(BT_FB_H - 16) * BT_FB_W * 4u + 20u * 4u]) {
+        fprintf(stderr, "HAUNTSEL drew bottom HUD when show_hud=1\n");
+        return 1;
+    }
+    g->show_hud = 1;
+    /* Pause overlay with Pause.spr */
+    bt_game_step(g, BT_PAD_START);
+    if (!g->paused) {
+        fprintf(stderr, "HAUNTSEL failed to pause\n");
+        return 1;
+    }
+    bt_game_render(g);
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START);
+    if (g->paused) {
+        fprintf(stderr, "HAUNTSEL failed to unpause\n");
+        return 1;
+    }
+    /* Move near SCENE 1 marker and confirm with A */
+    g->px = g->stage_props[marker_idx].x;
+    g->py = g->stage_props[marker_idx].y;
+    g->pz = g->stage_props[marker_idx].z;
+    bt_game_step(g, BT_PAD_A);
+    const bt_world_def *hw = bt_world_get(0); /* Haunted House (select_level_id=41) */
+    if (!hw || hw->select_level_id != 41 || g->current_level_id != hw->stages[0]) {
+        fprintf(stderr, "HAUNTSEL marker confirm failed (level=%d expected=%d)\n",
+                g->current_level_id, hw ? hw->stages[0] : -1);
+        return 1;
+    }
+
+    /* Real-sprite HUD check on DESERT 1 */
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    for (int f = 0; f < 8; ++f) bt_game_step(g, (f == 1) ? BT_PAD_A : 0u);
+    if (!bt_game_find_actor_sprite(g, 29u)) {
+        fprintf(stderr, "DESERT 1 missing coin.spr for HUD\n");
+        return 1;
+    }
+    g->show_hud = 1;
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) return 1;
+
+    /* Title & SELECT HERO render check */
+    if (bt_game_load_level(g, 18) != 0) return 1;
+    g->title_stage = 1;
+    bt_game_render(g);
+    g->title_stage = 3;
+    bt_game_render(g);
+    if (!frame_has_nonblack(g->fb)) return 1;
+
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {
         fprintf(stderr, "Audio spy missing expected events: cdda=%d sfx=%d avi=%d stop=%d\n",

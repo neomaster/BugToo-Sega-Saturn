@@ -90,6 +90,7 @@ typedef struct {
 typedef struct {
     float x, y, z;
     uint32_t actor_id;
+    uint32_t flags;
     bt_ai_role role;
     int triggered;
     int vm_idx;

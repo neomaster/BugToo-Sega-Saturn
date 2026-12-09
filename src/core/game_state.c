@@ -100,9 +100,10 @@ static bt_ai_role classify_apc_actor(const bt_game *g, uint32_t aid) {
     if (aid == 34u) return BT_AI_GOAL;
     if (aid == 113u) return BT_AI_SPRING;
     if (aid == 262u) return BT_AI_CHECKPOINT;
-    if (aid == 79u || aid == 149u || aid == 179u || aid == 321u ||
-        aid == 256u || aid == 294u || aid == 95u || aid == 174u ||
-        aid == 392u || aid == 327u || aid == 16u || aid == 39u || aid == 292u) {
+    if (aid == 79u || aid == 84u || aid == 149u || aid == 179u || aid == 182u ||
+        aid == 321u || aid == 256u || aid == 294u || aid == 95u || aid == 174u ||
+        aid == 392u || aid == 327u || aid == 16u || aid == 39u || aid == 292u ||
+        (aid >= 242u && aid <= 247u) || (aid >= 369u && aid <= 374u)) {
         return BT_AI_UI;
     }
     return BT_AI_ENEMY;
@@ -297,6 +298,10 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
             }
 
             bt_ai_role role = classify_apc_actor(g, S->actor_id);
+            if (S->actor_id == 84u || S->actor_id == 182u ||
+                (S->actor_id >= 242u && S->actor_id <= 247u)) {
+                role = BT_AI_UI;
+            }
             if (role == BT_AI_CRYSTAL || role == BT_AI_COIN ||
                 role == BT_AI_HEART || role == BT_AI_BUGJUICE) {
                 if (g->coin_count < BT_MAX_COINS) {
@@ -311,12 +316,15 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                     g->used_apc_spawns = 1;
                 }
             } else if (role == BT_AI_SPRING || role == BT_AI_CHECKPOINT ||
-                       role == BT_AI_SWITCH || role == BT_AI_GOAL || role == BT_AI_HAZARD) {
+                       role == BT_AI_SWITCH || role == BT_AI_GOAL || role == BT_AI_HAZARD ||
+                       (role == BT_AI_UI && (S->actor_id == 84u ||
+                        (S->actor_id >= 242u && S->actor_id <= 247u)))) {
                 if (g->stage_prop_count < BT_MAX_PROPS) {
                     int pi = g->stage_prop_count;
                     bt_stage_prop *SP = &g->stage_props[g->stage_prop_count++];
                     SP->x = S->x; SP->y = S->y; SP->z = S->z;
                     SP->actor_id = S->actor_id;
+                    SP->flags = S->flags;
                     SP->role = role;
                     SP->triggered = 0;
                     SP->vm_idx = bt_ai_world_spawn(&g->ai_world, S->actor_id, S->flags,
@@ -926,7 +934,52 @@ static int handle_pause_code(bt_game *g, uint32_t pressed) {
     return 0;
 }
 
+static int find_nearby_hub_marker(const bt_game *g, const bt_level_entry *lev,
+                                  int *out_stage_lid, unsigned *out_scene_num) {
+    if (!g || !lev || lev->kind != BT_KIND_WORLD_SEL) return 0;
+    const bt_world_def *w = NULL;
+    for (int wi = 0; wi < BT_WORLD_COUNT; ++wi) {
+        const bt_world_def *cand = bt_world_get(wi);
+        if (cand && cand->select_level_id == lev->id) {
+            w = cand;
+            break;
+        }
+    }
+    if (!w) return 0;
+    for (int i = 0; i < g->stage_prop_count; ++i) {
+        const bt_stage_prop *SP = &g->stage_props[i];
+        if (SP->actor_id < 242u || SP->actor_id > 247u) continue;
+        if (SP->flags < 1u || SP->flags > 4u) continue;
+        float dx = fabsf(g->px - SP->x);
+        float dy = fabsf(g->py - SP->y);
+        float dz = fabsf(g->pz - SP->z);
+        if (dx < 80.0f && dz < 80.0f && dy < 96.0f) {
+            if (out_stage_lid) *out_stage_lid = w->stages[(SP->flags - 1u) & 3u];
+            if (out_scene_num) *out_scene_num = SP->flags;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void step_playing(bt_game *g) {
+    if (!g->paused && (g->pad.pressed & (BT_PAD_A | BT_PAD_B | BT_PAD_C | BT_PAD_START))) {
+        const bt_level_entry *cur_lev = bt_level_get(g->current_level_id);
+        int target_lid = -1;
+        if (find_nearby_hub_marker(g, cur_lev, &target_lid, NULL) && target_lid >= 0) {
+            int ncamp = 0;
+            const int *camp = bt_campaign_full_order(&ncamp);
+            for (int ci = 0; ci < ncamp; ++ci) {
+                if (camp[ci] == target_lid) {
+                    g->current_campaign_idx = ci;
+                    break;
+                }
+            }
+            play_sfx(g, 2);
+            bt_game_load_level(g, target_lid);
+            return;
+        }
+    }
     if (g->pad.pressed & BT_PAD_START) {
         g->paused = !g->paused;
         if (g->paused) {
@@ -941,8 +994,8 @@ static void step_playing(bt_game *g) {
         if (code_res == 1 || code_res == 2) {
             return;
         }
-        if (g->pad.pressed & BT_PAD_UP)   g->pause_cursor = (g->pause_cursor + 3) % 4;
-        if (g->pad.pressed & BT_PAD_DOWN) g->pause_cursor = (g->pause_cursor + 1) % 4;
+        if (g->pad.pressed & (BT_PAD_UP | BT_PAD_LEFT))    g->pause_cursor = (g->pause_cursor + 3) % 4;
+        if (g->pad.pressed & (BT_PAD_DOWN | BT_PAD_RIGHT)) g->pause_cursor = (g->pause_cursor + 1) % 4;
         if (g->pad.pressed & BT_PAD_C) {
             g->paused = 0;
         } else if (g->pad.pressed & (BT_PAD_A | BT_PAD_B)) {
@@ -1769,9 +1822,24 @@ static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
 
 static void render_stage_background(bt_game *g) {
     if (g->back.layer_count > 0) {
+        if (g->mode == BT_MODE_TITLE && g->title_stage == 3 && g->back.layer_count >= 2) {
+            bt_back_set bg_only;
+            bg_only.layers[0] = g->back.layers[1];
+            bg_only.layer_count = 1;
+            bt_back_render(&bg_only, g->fb, BT_FB_W, BT_FB_H, 0, 0);
+            return;
+        }
         int sx = 0;
         if (g->mode == BT_MODE_PLAYING) {
-            sx = (int)(g->px * 0.25f);
+            const bt_level_entry *lev = bt_level_get(g->current_level_id);
+            if (lev && lev->kind == BT_KIND_WORLD_SEL) {
+                int base_sx = (g->back.layers[0].width > BT_FB_W)
+                              ? (int)((g->back.layers[0].width - BT_FB_W) / 2u)
+                              : 0;
+                sx = base_sx + (int)((g->px - g->spawn_x) * 0.25f);
+            } else {
+                sx = (int)(g->px * 0.25f);
+            }
         } else if (g->mode != BT_MODE_TITLE && g->mode != BT_MODE_LEGALS) {
             sx = (int)(g->total_frames / 3u);
         }
@@ -1827,80 +1895,85 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_TITLE) {
-        /* Match Saturn TITLE.BFF layout (verified vs Beetle Saturn f6600):
-         * Maggot Dog on 'B', Bug in director chair on 'u', SuperFly on 'G'. */
+        if (g->save_notice_timer > 0) {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 52, 12, 216, 18, 8, 16, 36, 210);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 17, "SAVE GAME FILE CREATED", 130, 255, 160);
+        }
+        if (g->title_stage == 3) {
+            /* SELECT HERO: radial blue VDP2 background (logo cleared), 3 full-size heroes, PLAYER 1 under selected */
+            static const int k_slots[3]      = { 2, 1, 3 }; /* magtitl, bugtitl, suptitl */
+            static const unsigned k_vis_ids[3] = { 1u, 0u, 2u };
+            static const int k_hx[3]         = { 76, 160, 244 };
+            const char *p_lbl = (g->player_count == 2) ? "PLAYER 2" : "PLAYER 1";
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 124, 42, "SELECT HERO:", 220, 255, 90);
+            for (int vi = 0; vi < 3; ++vi) {
+                unsigned hid = k_vis_ids[vi];
+                int sel = ((g->save.hero % 3u) == hid);
+                if (g->actr_count >= 4 && g->actr_bank[k_slots[vi]].valid) {
+                    const bt_sprite_pack *sp = &g->actr_bank[k_slots[vi]];
+                    uint32_t f = bt_sprite_seq_frame(sp, 0u, sel ? g->total_frames : 0u);
+                    int adj_y = 148;
+                    if (f < sp->frame_count) {
+                        adj_y = 148 + (int)sp->frames[f].hotspot_y - (int)sp->frames[f].h;
+                    }
+                    bt_sprite_blit(sp, f, g->fb, BT_FB_W, BT_FB_H, k_hx[vi], adj_y, 1.0f, 0);
+                } else {
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, k_hx[vi] - 24, 120, k_heroes[hid],
+                                        sel ? 255 : 190, sel ? 255 : 205, sel ? 100 : 220);
+                }
+                if (sel) {
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, k_hx[vi] - 24, 164, p_lbl, 220, 255, 90);
+                }
+            }
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 218, "LEFT/RIGHT: HERO  A: GO  C: BACK", 170, 210, 255);
+            return;
+        }
+
+        /* Match Saturn TITLE.BFF layout (verified vs saturn_title_menu.png):
+         * Maggot Dog on 'B', Bug in director chair on 'u', SuperFly on 'g'. */
         if (g->actr_count >= 4 && g->actr_bank[1].valid &&
             g->actr_bank[2].valid && g->actr_bank[3].valid) {
             unsigned sel_hero = g->save.hero % 3u;
             static const int k_slots[3] = { 2, 1, 3 }; /* magtitl, bugtitl, suptitl */
-            static const int k_hx[3]    = { 76, 146, 222 };
-            static const int k_hy[3]    = { 80,  78,  84 };
+            static const int k_hx[3]    = { 72, 148, 220 };
+            static const int k_hy[3]    = { 112, 96, 136 };
             for (int hi = 0; hi < 3; ++hi) {
                 const bt_sprite_pack *sp = &g->actr_bank[k_slots[hi]];
                 unsigned h_id = (hi == 0) ? 1u : ((hi == 1) ? 0u : 2u);
                 uint32_t tick = (h_id == sel_hero) ? g->total_frames : 0u;
                 uint32_t f = bt_sprite_seq_frame(sp, 0u, tick);
-                float sc = (h_id == sel_hero) ? 0.92f : 0.78f;
-                bt_sprite_blit(sp, f, g->fb, BT_FB_W, BT_FB_H, k_hx[hi], k_hy[hi], sc, 0);
+                bt_sprite_blit(sp, f, g->fb, BT_FB_W, BT_FB_H, k_hx[hi], k_hy[hi], 1.0f, 0);
             }
         } else if (g->actr_count > 0 && g->actr_bank[0].valid) {
             uint32_t f = bt_sprite_seq_frame(&g->actr_bank[0], 0u, g->total_frames);
-            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 146, 78, 0.85f, 0);
-        }
-        if (g->save_notice_timer > 0) {
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 52, 12, 216, 18, 8, 16, 36, 210);
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 17, "SAVE GAME FILE CREATED", 130, 255, 160);
+            bt_sprite_blit(&g->actr_bank[0], f, g->fb, BT_FB_W, BT_FB_H, 148, 96, 1.0f, 0);
         }
         if (g->title_stage == 0) {
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, 202, BT_FB_W, 28, 8, 12, 24, 155);
             if ((g->total_frames % 32u) < 24u) {
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 212, "PRESS START", 255, 235, 90);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 206, "PRESS START", 255, 235, 90);
             }
         } else if (g->title_stage == 1) {
             static const char *const k_title_items[2] = { "START GAME", "OPTIONS" };
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 86, 190, 148, 38, 8, 12, 24, 185);
             for (int i = 0; i < 2; ++i) {
-                int y = 196 + i * 15;
+                int y = 186 + i * 16;
                 int sel = (i == (g->title_cursor & 1));
                 if (sel) {
-                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 94, y - 2, 132, 12, 40, 120, 220, 195);
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 98, y, ">", 255, 255, 80);
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, ">", 255, 255, 90);
                 }
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, k_title_items[i],
-                                    sel ? 255 : 215, sel ? 255 : 225, sel ? 120 : 235);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, k_title_items[i],
+                                    sel ? 255 : 185, sel ? 255 : 210, sel ? 100 : 175);
             }
         } else if (g->title_stage == 2) {
             static const char *const k_p_items[2] = { "1 PLAYER", "2 PLAYERS" };
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 86, 190, 148, 38, 8, 12, 24, 185);
             for (int i = 0; i < 2; ++i) {
-                int y = 196 + i * 15;
+                int y = 186 + i * 16;
                 int sel = (i == ((g->player_count == 2) ? 1 : 0));
                 if (sel) {
-                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 94, y - 2, 132, 12, 40, 120, 220, 195);
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 98, y, ">", 255, 255, 80);
+                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, ">", 255, 255, 90);
                 }
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, k_p_items[i],
-                                    sel ? 255 : 215, sel ? 255 : 225, sel ? 120 : 235);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, k_p_items[i],
+                                    sel ? 255 : 185, sel ? 255 : 210, sel ? 100 : 175);
             }
-        } else {
-            static const unsigned k_vis_ids[3] = { 1u, 0u, 2u };
-            static const int k_vis_x[3]        = { 36, 148, 216 };
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 20, 190, 280, 44, 8, 12, 24, 185);
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 194, "SELECT HERO", 255, 220, 70);
-            for (int vi = 0; vi < 3; ++vi) {
-                unsigned hid = k_vis_ids[vi];
-                int sel = ((g->save.hero % 3u) == hid);
-                int x = k_vis_x[vi];
-                int y = 207;
-                if (sel) {
-                    int w = (int)strlen(k_heroes[hid]) * 6 + 16;
-                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, x - 4, y - 2, w, 11, 40, 120, 220, 195);
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, y, ">", 255, 255, 80);
-                }
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x + 10, y, k_heroes[hid],
-                                    sel ? 255 : 200, sel ? 255 : 210, sel ? 120 : 225);
-            }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 222, "LEFT/RIGHT: HERO  A: GO  C: BACK", 180, 220, 255);
         }
         return;
     }
@@ -2137,8 +2210,18 @@ void bt_game_render(bt_game *g) {
                     sq = (uint32_t)g->ai_world.actors[SP->vm_idx].seq_id % psp->seq_count;
                 }
                 uint32_t fr = bt_sprite_seq_frame(psp, sq, g->total_frames);
+                float pscale = 180.0f / depth;
                 bt_sprite_blit_z(psp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
-                                 (int)sx, (int)sy, depth, 180.0f / depth, 0);
+                                 (int)sx, (int)sy, depth, pscale, 0);
+                if (SP->actor_id == 84u) {
+                    const bt_sprite_pack *jaw = bt_game_find_actor_sprite(g, 182u);
+                    if (jaw) {
+                        uint32_t jfr = bt_sprite_seq_frame(jaw, 0u, g->total_frames);
+                        bt_sprite_blit_z(jaw, jfr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                                         (int)sx, (int)sy + (int)(26.0f * pscale),
+                                         depth, pscale, 0);
+                    }
+                }
             }
         }
     }
@@ -2228,44 +2311,83 @@ void bt_game_render(bt_game *g) {
         }
     }
 
-    if (g->show_hud) {
-        /* Saturn layout: health bottle + lives (X3) at bottom-left, collectibles/score at bottom-right */
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 8, BT_FB_H - 30, 62, 22, 8, 12, 24, 155);
-        /* Bottle neck + body */
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 15, BT_FB_H - 28, 6, 3, 210, 225, 240, 230);
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 13, BT_FB_H - 25, 10, 14, 24, 34, 50, 230);
-        int fill_h = (g->hp > 0) ? ((g->hp >= 3) ? 12 : g->hp * 4) : 0;
-        if (fill_h > 0) {
-            uint8_t hr = (g->hp <= 1) ? 255 : 90;
-            uint8_t hg = (g->hp <= 1) ? 80  : 245;
-            uint8_t hb = (g->hp <= 1) ? 80  : 110;
-            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 14, BT_FB_H - 12 - fill_h, 8, fill_h, hr, hg, hb, 245);
+    const bt_level_entry *cur_lev = bt_level_get(g->current_level_id);
+    if (cur_lev && cur_lev->kind == BT_KIND_WORLD_SEL && !g->paused) {
+        unsigned scene_num = 0u;
+        if (find_nearby_hub_marker(g, cur_lev, NULL, &scene_num)) {
+            char hub_msg[32];
+            snprintf(hub_msg, sizeof(hub_msg), "SCENE %u: A/C TO ENTER", scene_num);
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 86, BT_FB_H - 24, 148, 16, 8, 12, 24, 160);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 98, BT_FB_H - 20, hub_msg, 255, 240, 120);
+        }
+    }
+
+    if (g->show_hud && (!cur_lev || cur_lev->kind != BT_KIND_WORLD_SEL)) {
+        /* Saturn layout: active hero life icon + lives (X3) at bottom-left, collectible + score at bottom-right */
+        const bt_sprite_pack *life_sp = NULL;
+        int lim = g->active_hero_pack_count;
+        if (lim > g->hero_pack_count) lim = g->hero_pack_count;
+        for (int hi = 0; hi < lim; ++hi) {
+            if (g->hero_packs[hi].valid && g->hero_packs[hi].actor_id == 32u) {
+                life_sp = &g->hero_packs[hi];
+                break;
+            }
+        }
+        if (life_sp) {
+            uint32_t lf = bt_sprite_seq_frame(life_sp, 0u, g->total_frames);
+            bt_sprite_blit(life_sp, lf, g->fb, BT_FB_W, BT_FB_H, 22, BT_FB_H - 6, 0.65f, 0);
+        } else {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 8, BT_FB_H - 30, 62, 22, 8, 12, 24, 155);
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 15, BT_FB_H - 28, 6, 3, 210, 225, 240, 230);
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 13, BT_FB_H - 25, 10, 14, 24, 34, 50, 230);
+            int fill_h = (g->hp > 0) ? ((g->hp >= 3) ? 12 : g->hp * 4) : 0;
+            if (fill_h > 0) {
+                uint8_t hr = (g->hp <= 1) ? 255 : 90;
+                uint8_t hg = (g->hp <= 1) ? 80  : 245;
+                uint8_t hb = (g->hp <= 1) ? 80  : 110;
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 14, BT_FB_H - 12 - fill_h, 8, fill_h, hr, hg, hb, 245);
+            }
         }
         char left_hud[32];
         snprintf(left_hud, sizeof(left_hud), "X%u", g->save.lives);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 28, BT_FB_H - 22, left_hud, 255, 245, 140);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 40, BT_FB_H - 20, left_hud, 255, 245, 140);
 
+        const bt_sprite_pack *col_sp = bt_game_find_actor_sprite(g, 29u);
+        if (!col_sp) col_sp = bt_game_find_actor_sprite(g, 30u);
+        if (!col_sp) col_sp = bt_game_find_actor_sprite(g, 38u);
+        if (col_sp && col_sp->valid) {
+            uint32_t cf = bt_sprite_seq_frame(col_sp, 0u, g->total_frames);
+            bt_sprite_blit(col_sp, cf, g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 76, BT_FB_H - 13, 0.45f, 0);
+        } else {
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 86, BT_FB_H - 26, 78, 18, 8, 12, 24, 155);
+            bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 81, BT_FB_H - 20, 6, 6, 255, 220, 50, 245);
+        }
         char right_hud[48];
         snprintf(right_hud, sizeof(right_hud), "%02d  %06u", g->coins_collected, g->save.score);
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 86, BT_FB_H - 26, 78, 18, 8, 12, 24, 155);
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 81, BT_FB_H - 20, 6, 6, 255, 220, 50, 245);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 72, BT_FB_H - 21, right_hud, 255, 245, 160);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 64, BT_FB_H - 21, right_hud, 255, 245, 160);
     }
     if (g->paused) {
         static const char *const k_pause_items[4] = {
-            "RESUME", "OPTIONS", "RESTART STAGE", "RETURN TO TITLE"
+            "RESUME", "OPTIONS", "RESTART", "TITLE"
         };
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 68, 66, 184, 108, 8, 12, 26, 225);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 134, 76, "PAUSED", 255, 230, 80);
+        static const int k_pause_x[4] = { 16, 86, 158, 238 };
+        const bt_sprite_pack *pause_sp = bt_game_find_actor_sprite(g, 149u);
+        if (pause_sp && pause_sp->valid) {
+            uint32_t pf = bt_sprite_seq_frame(pause_sp, 0u, g->total_frames);
+            bt_sprite_blit(pause_sp, pf, g->fb, BT_FB_W, BT_FB_H, BT_FB_W / 2, 118, 1.35f, 0);
+        } else {
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 138, 104, "PAUSED", 120, 255, 90);
+        }
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, BT_FB_H - 22, BT_FB_W, 20, 8, 12, 24, 165);
         for (int pi = 0; pi < 4; ++pi) {
-            int y = 98 + pi * 17;
+            int x = k_pause_x[pi];
+            int y = BT_FB_H - 16;
             int sel = (pi == g->pause_cursor);
             if (sel) {
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 78, y - 3, 164, 14, 38, 118, 215, 195);
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 82, y, ">", 255, 255, 80);
+                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x - 8, y, ">", 255, 255, 80);
             }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 94, y, k_pause_items[pi],
-                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
+            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, y, k_pause_items[pi],
+                                sel ? 255 : 195, sel ? 255 : 210, sel ? 110 : 225);
         }
     }
 }
