@@ -1631,15 +1631,14 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
                     play_sfx(g, 0);
                 }
             } else {
-                /* title_stage == 3: SELECT HERO (visual order left-to-right: 1=Maggot Dog, 0=Bug, 2=SuperFly) */
-                static const unsigned k_vis_order[3] = { 1u, 0u, 2u };
-                int cur_vis = (g->save.hero == 1u) ? 0 : ((g->save.hero == 0u) ? 1 : 2);
+                /* title_stage == 3: SELECT HERO (Saturn order left-to-right: 0=Bug, 1=Maggot Dog, 2=SuperFly) */
+                int cur_vis = (int)(g->save.hero % 3u);
                 if (g->pad.pressed & BT_PAD_LEFT) {
-                    g->save.hero = k_vis_order[(cur_vis + 2) % 3];
+                    g->save.hero = (uint8_t)((cur_vis + 2) % 3);
                     play_sfx(g, 0);
                 }
                 if (g->pad.pressed & BT_PAD_RIGHT) {
-                    g->save.hero = k_vis_order[(cur_vis + 1) % 3];
+                    g->save.hero = (uint8_t)((cur_vis + 1) % 3);
                     play_sfx(g, 0);
                 }
                 if (g->pad.pressed & BT_PAD_C) {
@@ -1924,9 +1923,9 @@ void bt_game_render(bt_game *g) {
             bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 17, "SAVE GAME FILE CREATED", 130, 255, 160);
         }
         if (g->title_stage == 3) {
-            /* SELECT HERO: radial blue VDP2 background (logo cleared), 3 full-size heroes, PLAYER 1 under selected */
-            static const int k_slots[3]      = { 2, 1, 3 }; /* magtitl, bugtitl, suptitl */
-            static const unsigned k_vis_ids[3] = { 1u, 0u, 2u };
+            /* SELECT HERO: radial blue VDP2 background (logo cleared), 3 full-size heroes (Bug, Maggot Dog, SuperFly) */
+            static const int k_slots[3]      = { 1, 2, 3 }; /* bugtitl, magtitl, suptitl */
+            static const unsigned k_vis_ids[3] = { 0u, 1u, 2u };
             static const int k_hx[3]         = { 76, 160, 244 };
             const char *p_lbl = (g->player_count == 2) ? "PLAYER 2" : "PLAYER 1";
             bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 124, 42, "SELECT HERO:", 220, 255, 90);
@@ -1949,12 +1948,11 @@ void bt_game_render(bt_game *g) {
                     bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, k_hx[vi] - 24, 164, p_lbl, 220, 255, 90);
                 }
             }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 218, "LEFT/RIGHT: HERO  A: GO  C: BACK", 170, 210, 255);
             return;
         }
 
         /* Match Saturn TITLE.BFF layout (verified vs saturn_title_menu.png):
-         * Maggot Dog on 'B', Bug in director chair on 'u', SuperFly on 'g'. */
+         * Maggot Dog on 'B', Bug in director chair (seq 1) on 'u', SuperFly on 'g'. */
         if (g->actr_count >= 4 && g->actr_bank[1].valid &&
             g->actr_bank[2].valid && g->actr_bank[3].valid) {
             unsigned sel_hero = g->save.hero % 3u;
@@ -1964,8 +1962,9 @@ void bt_game_render(bt_game *g) {
             for (int hi = 0; hi < 3; ++hi) {
                 const bt_sprite_pack *sp = &g->actr_bank[k_slots[hi]];
                 unsigned h_id = (hi == 0) ? 1u : ((hi == 1) ? 0u : 2u);
+                uint32_t seq = (hi == 1 && sp->seq_count > 1u) ? 1u : 0u;
                 uint32_t tick = (h_id == sel_hero) ? g->total_frames : 0u;
-                uint32_t f = bt_sprite_seq_frame(sp, 0u, tick);
+                uint32_t f = bt_sprite_seq_frame(sp, seq, tick);
                 bt_sprite_blit(sp, f, g->fb, BT_FB_W, BT_FB_H, k_hx[hi], k_hy[hi], 1.0f, 0);
             }
         } else if (g->actr_count > 0 && g->actr_bank[0].valid) {
@@ -2235,15 +2234,17 @@ void bt_game_render(bt_game *g) {
                 }
                 uint32_t fr = bt_sprite_seq_frame(psp, sq, g->total_frames);
                 float pscale = 180.0f / depth;
+                float prop_depth = (SP->actor_id == 84u) ? (depth - 48.0f) : depth;
+                if (prop_depth < 16.0f) prop_depth = 16.0f;
                 bt_sprite_blit_z(psp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
-                                 (int)sx, (int)sy, depth, pscale, 0);
+                                 (int)sx, (int)sy, prop_depth, pscale, 0);
                 if (SP->actor_id == 84u) {
                     const bt_sprite_pack *jaw = bt_game_find_actor_sprite(g, 182u);
                     if (jaw) {
                         uint32_t jfr = bt_sprite_seq_frame(jaw, 0u, g->total_frames);
                         bt_sprite_blit_z(jaw, jfr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
                                          (int)sx, (int)sy + (int)(26.0f * pscale),
-                                         depth, pscale, 0);
+                                         prop_depth, pscale, 0);
                     }
                 }
             }
@@ -2346,7 +2347,7 @@ void bt_game_render(bt_game *g) {
         }
     }
 
-    if (g->show_hud && (!cur_lev || cur_lev->kind != BT_KIND_WORLD_SEL)) {
+    if (g->show_hud && !g->paused && (!cur_lev || cur_lev->kind != BT_KIND_WORLD_SEL)) {
         /* Saturn layout: active hero life icon + lives (X3) at bottom-left, collectible + score at bottom-right */
         const bt_sprite_pack *life_sp = NULL;
         int lim = g->active_hero_pack_count;
