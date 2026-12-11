@@ -137,7 +137,9 @@ static int can_step_to(const bt_game *g, float nx, float nz, float py) {
             nz < (float)g->bmap.min_z || nz > (float)g->bmap.max_z) {
             return 0;
         }
-        if (bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, nx, nz, 31.0f, 52.0f)) {
+        float rad = bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, g->px, g->pz, 31.0f, 52.0f)
+                    ? 14.0f : 31.0f;
+        if (bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, nx, nz, rad, 52.0f)) {
             return 0;
         }
     }
@@ -148,7 +150,11 @@ static int can_step_to(const bt_game *g, float nx, float nz, float py) {
         int has_wall = 0;
         float wall_fy = query_world_floor_y(g, nx + k_offs[i][0], nz + k_offs[i][1], py + 72.0f, &has_wall);
         if (has_wall && wall_fy > py + 24.0f) {
-            return 0;
+            int cur_has = 0;
+            float cur_fy = query_world_floor_y(g, g->px + k_offs[i][0], g->pz + k_offs[i][1], py + 72.0f, &cur_has);
+            if (!(cur_has && cur_fy > py + 24.0f)) {
+                return 0;
+            }
         }
     }
     return 1;
