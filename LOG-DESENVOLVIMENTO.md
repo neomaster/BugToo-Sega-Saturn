@@ -320,3 +320,23 @@
   - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
   - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=3 duckplay=1 apc=1 actr=23 score=1000`.
   - **REA PE-imports v15** (`docs/rea-bugtoo-pe-imports-v15.json`): `ev_150a036bd89a47d6f5fd4cda560d6e95d22ca4807cb6a948da5a05d896392328`.
+
+---
+
+## §22 — Sprint 13: Curadoria de Jogabilidade, Orientação 3-Heróis, Áudio SCSP/WinMM, Fonte 3D `bugtext.spr`, VDP2 `cath7c.bgr`, `HauntFce.spr` e Modo 2 Jogadores
+
+- **Navegabilidade 58/58, Orientação 4-Direções nos 3 Heróis & Overhaul de Áudio (commits `ec55f66`, `e5d75bb`, `b55faaa`, `bac4ad3`, `0dbbf47`, `src/core/game_state.c/.h`, `src/core/aiai.c`, `src/core/sndd_pcm.c`, `src/core/audio_mixer.h`, `src/platform/host_audio.c/.h`, `src/main.c`)**:
+  - **58/58 fases navegáveis (`stuck=0`)**: guarda de parede fora do centro em `can_step_to()`, acompanhamento suave de descidas (`down_slope` até `-20u`), parada no tile `64u` mais próximo, movimento cardinal 4 direções e segurança de borda em hubs (`is_hub`).
+  - **Orientação dos 3 Heróis (`bug.spr`, `maggot.spr`, `superfly.spr`)**: verificado visualmente que todas as tripletas `.SEQ` seguem `(0=BACK/+Z, 1=FRONT/-Z, 2=SIDE/+X com flip_x)`; adicionado `facing_dir` persistente em `bt_game`.
+  - **Áudio SCSP & WinMM**: eliminado *SFX spam* (`310` SFX/120f → `2` SFX/120f) via *culling* espacial `<=380u` e deduplicação em `aiai.c`, *cooldown* `10f` por clip e *throttle* `18f` de AI SFX; corrigido pitch neutro `0x3C` (`11025 Hz`) e recuperação de vozes `PEON` (`lay[2] & 0x80`, `HAUNTED1` `53 → 59` clips) em `sndd_pcm.c`; elevado `SFX_MAX_SAMPLES` para `262144` (`rtalogo.snd`); adicionado `bt_audio_clear_sfx()` nas transições; substituído `waveOutSetVolume` em `host_audio.c` por escalonamento PCM em software (CD-DA, FMV PCM16, SFX) com suporte real a volume/mute/mono-estéreo.
+- **Paridade Visual Saturn (`bugtext.spr`, `HauntFce.spr`, `BACK` VDP2) & Alternância 2 Jogadores (`src/core/sprite_gra.c`, `src/core/back_vdp2.c`, `src/core/game_state.c/.h`, `tests/test_game_state.c`)**:
+  - **Fix global do *overshoot* de 1 byte em `bt_sprite_decode_frame()` (`sprite_gra.c`)**: o packer original Realtime Associates emite 1 byte `0x00` extra ao final de ~18% dos sprites `mode=3`; alocar `npix + 64` e validar `got >= npix` recuperou **67/67** glifos não vazios de `bugtext.spr`, **16/16** frames de `HauntFce.spr` (`aid=84`), **15/15** de `HauntJaw.spr` (`aid=182`) e **391+** frames de inimigos/props antes invisíveis.
+  - **Fonte 3D verde original `bugtext.spr`**: implementado `draw_bugtext_centered()` com kerning proporcional (`ch - 33`) para `PRESS START`, `START GAME`, `OPTIONS`, `1 PLAYER`, `2 PLAYERS`, `SELECT HERO:` e `PLAYER 1`/`PLAYER 2`.
+  - **Composição VDP2 `BACK` (`back_vdp2.c`)**: detectada ordem *sky-first* em `HAUNTED`/`HAUNTSEL`, `GARDEN` e `SPACE` (revelando a catedral gótica roxa `cath7c.bgr` sobre `sky02f.bgr` e `haunt.bgr`, `tutbck4.bgr` sobre `sky.bgr`, e `earth.bgr`/`earthglw.bgr` sobre `space4.bgr`), suprimindo planos RBG0 auxiliares opacos (`cld1.bgr`/`gardwtr.bgr`) e alinhando `cath7c.bgr` (`sy=34`) e escala de `HauntFce.spr` (`240/depth`) em `HAUNTSEL.BFF`.
+  - **Modo 2 Jogadores (`player_count == 2`)**: seleção sequencial de herói para P1 e P2 em `SELECT HERO:`, estados independentes (`p_hero[2]`, `p_lives[2]`, `p_score[2]`, `p_coins[2]`), alternância automática de turno após perda de vida (`BUG CRUSH`), indicador `P1`/`P2` no HUD + banner `PLAYER X READY!`, e `CONTINUE` apenas quando ambos zeram as vidas.
+- **Verificação Pós-Edição Final (build limpo `--clean-first`)**:
+  - Build MSVC x64 Release `/MT /W4 /WX` (`--clean-first`): **53/53** alvos, **0** warnings (`build-static/bugtoo.exe`: `392.192` B, SHA-256 `91AF650580ED74FC889DA3C9CBFEDF3171C7D097BC5F8EEDFA3AD7BB8EBB0717`).
+  - **CTest**: **15/15** aprovados (`4.59 sec`), incluindo cobertura de `bugtext.spr` (67/67), `HauntFce.spr` (16/16), `HauntJaw.spr` (15/15) e alternância 2P em `test_game_state`.
+  - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
+  - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
+  - **REA PE-imports v16** (`docs/rea-bugtoo-pe-imports-v16.json`): `ev_563d71cfe0f10b51de1adef6c3c98e94246b25f11e52f4887d66d52c10a028b1` (`4` DLLs nativas Windows, `130` imports — `waveOutSetVolume` removido, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`).

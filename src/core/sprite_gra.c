@@ -199,7 +199,11 @@ int bt_sprite_decode_frame(const bt_sprite_pack *sp, uint32_t frame_idx,
     size_t npix = (size_t)fi->w * fi->h;
     if (npix == 0 || npix * 4u > out_cap || fi->pixel_offset >= sp->pix_blob_size) return -1;
 
-    uint8_t *idx = (uint8_t *)malloc(npix);
+    /* Saturn SH-2 FUN_060085d0 writes to scratch without a dst_cap check; the original
+     * Realtime Associates packer emits a 1-byte trailing 0x00 overshoot on ~18% of mode=3
+     * sprites (including 42/68 bugtext.spr glyphs and 16/16 HauntFce.spr frames). */
+    size_t idx_cap = npix + 64u;
+    uint8_t *idx = (uint8_t *)malloc(idx_cap);
     if (!idx) return -1;
 
     size_t avail = sp->pix_blob_size - fi->pixel_offset;
@@ -208,9 +212,9 @@ int bt_sprite_decode_frame(const bt_sprite_pack *sp, uint32_t frame_idx,
         got = (avail >= npix) ? npix : 0u;
         if (got) memcpy(idx, sp->pix_blob + fi->pixel_offset, npix);
     } else {
-        got = bt_decomp_85d0(sp->pix_blob + fi->pixel_offset, avail, idx, npix);
+        got = bt_decomp_85d0(sp->pix_blob + fi->pixel_offset, avail, idx, idx_cap);
     }
-    if (got != npix) {
+    if (got < npix) {
         free(idx);
         return -1;
     }

@@ -388,6 +388,7 @@ int main(void) {
     g->sfx_on = 1;
     g->stereo_on = 1;
     g->volume = 15u;
+    g->player_count = 1;
 
     /* All 6 Campaign Bosses (DSUBOSS, HAUNTBOS, KARNBOSS, WATERBOS, SPACEBOS, PSYCBOSS) */
     static const int k_boss_ids[6] = { 5, 57, 30, 58, 7, 60 };
@@ -846,6 +847,106 @@ int main(void) {
         fprintf(stderr, "LEGALS did not skip immediately on START (mode=%d)\n", (int)g->mode);
         return 1;
     }
+
+    /* Verify bugtext.spr 68/68 glyph decoding (mode=3 LZ overshoot fix) */
+    if (bt_game_load_level(g, 18) != 0) return 1;
+    if (g->actr_count <= 0 || g->actr_bank[0].frame_count < 60u) {
+        fprintf(stderr, "TITLE.BFF missing bugtext.spr\n");
+        return 1;
+    }
+    {
+        uint8_t *tmp_g = (uint8_t *)malloc(128u * 128u * 4u);
+        if (!tmp_g) return 1;
+        for (uint32_t fi = 0; fi < g->actr_bank[0].frame_count; ++fi) {
+            if (g->actr_bank[0].frames[fi].w == 0 || g->actr_bank[0].frames[fi].h == 0) continue;
+            if (bt_sprite_decode_frame(&g->actr_bank[0], fi, tmp_g, 128u * 128u * 4u) != 0) {
+                fprintf(stderr, "bugtext.spr frame %u (%ux%u mode=%u) failed to decode\n",
+                        fi, g->actr_bank[0].frames[fi].w, g->actr_bank[0].frames[fi].h,
+                        g->actr_bank[0].frames[fi].mode);
+                free(tmp_g);
+                return 1;
+            }
+        }
+        free(tmp_g);
+    }
+
+    /* Verify HauntFce.spr 16/16 & HauntJaw.spr 15/15 decode cleanly in HAUNTSEL.BFF */
+    if (bt_game_load_level(g, 41) != 0) return 1;
+    {
+        const bt_sprite_pack *fce = bt_game_find_actor_sprite(g, 84u);
+        const bt_sprite_pack *jaw = bt_game_find_actor_sprite(g, 182u);
+        uint8_t *tmp_h = (uint8_t *)malloc(256u * 256u * 4u);
+        if (!fce || !jaw || !tmp_h) { free(tmp_h); return 1; }
+        for (uint32_t fi = 0; fi < fce->frame_count; ++fi) {
+            if (bt_sprite_decode_frame(fce, fi, tmp_h, 256u * 256u * 4u) != 0) {
+                fprintf(stderr, "HauntFce.spr frame %u failed to decode\n", fi);
+                free(tmp_h);
+                return 1;
+            }
+        }
+        for (uint32_t fi = 0; fi < jaw->frame_count; ++fi) {
+            if (bt_sprite_decode_frame(jaw, fi, tmp_h, 256u * 256u * 4u) != 0) {
+                fprintf(stderr, "HauntJaw.spr frame %u failed to decode\n", fi);
+                free(tmp_h);
+                return 1;
+            }
+        }
+        free(tmp_h);
+    }
+
+    /* Verify 2-Player selection and turn alternation on life loss */
+    if (bt_game_load_level(g, 18) != 0) return 1;
+    g->autoplay = 0;
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_START); /* 0 -> 1 (START GAME / OPTIONS) */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A);     /* 1 -> 2 (1P / 2P) */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_DOWN);  /* select 2 PLAYERS */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A);     /* 2 -> 3 (SELECT HERO P1) */
+    if (g->player_count != 2 || g->title_stage != 3 || g->hero_select_player != 0) {
+        fprintf(stderr, "2P SELECT HERO P1 entry failed (pc=%d st=%d hsp=%d)\n",
+                g->player_count, g->title_stage, g->hero_select_player);
+        return 1;
+    }
+    g->save.hero = 0u; /* P1 chooses Bug */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A);     /* P1 confirmed -> P2 choosing */
+    if (g->title_stage != 3 || g->hero_select_player != 1) {
+        fprintf(stderr, "2P SELECT HERO P2 transition failed (st=%d hsp=%d)\n",
+                g->title_stage, g->hero_select_player);
+        return 1;
+    }
+    bt_game_render(g);
+    g->save.hero = 2u; /* P2 chooses SuperFly */
+    bt_game_step(g, 0u);
+    bt_game_step(g, BT_PAD_A);     /* P2 confirmed -> start campaign as P1 */
+    if (g->active_player != 0 || g->p_hero[0] != 0u || g->p_hero[1] != 2u || g->save.hero != 0u) {
+        fprintf(stderr, "2P launch mismatch (ap=%d p0=%u p1=%u hero=%u)\n",
+                g->active_player, g->p_hero[0], g->p_hero[1], g->save.hero);
+        return 1;
+    }
+    /* Load DESERT 1 and trigger P1 life loss -> must alternate to P2 (SuperFly) */
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    g->mode = BT_MODE_PLAYING;
+    g->save.lives = 2u;
+    g->p_lives[0] = 2u;
+    g->p_lives[1] = 3u;
+    g->save.score = 400u;
+    g->p_score[0] = 400u;
+    g->p_score[1] = 0u;
+    g->crush_timer = 1;
+    bt_game_step(g, 0u);
+    if (g->active_player != 1 || g->save.hero != 2u || g->save.lives != 3u ||
+        g->p_lives[0] != 1u || g->p_score[0] != 400u || g->save.score != 0u) {
+        fprintf(stderr, "2P turn alternation failed (ap=%d hero=%u lives=%u p0_lives=%u score=%u)\n",
+                g->active_player, g->save.hero, g->save.lives, g->p_lives[0], g->save.score);
+        return 1;
+    }
+    bt_game_render(g);
+    g->player_count = 1;
+    g->active_player = 0;
 
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {

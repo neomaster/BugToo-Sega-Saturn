@@ -143,32 +143,104 @@ void bt_back_free(bt_back_set *bs) {
     bs->layer_count = 0;
 }
 
+static int eq_icase(const char *a, const char *b) {
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return 0;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static int is_rbg0_aux_plane(const char *name) {
+    /* VDP2 RBG0 special planes (translucent cloud / water floor planes) are stored
+     * 100% opaque in raw .bgr without Saturn's RBG0 line-table mask/alpha register. */
+    return eq_icase(name, "cld1.bgr") || eq_icase(name, "gardwtr.bgr");
+}
+
+static int layer_opaque_pct(const bt_back_layer *L) {
+    if (!L || !L->rgba || L->width == 0 || L->height == 0) return 0;
+    size_t n = (size_t)L->width * L->height;
+    size_t opq = 0;
+    size_t step = (n > 8192u) ? (n / 4096u) : 1u;
+    size_t samp = 0;
+    for (size_t p = 0; p < n; p += step) {
+        if (L->rgba[p * 4u + 3u] != 0u) opq++;
+        samp++;
+    }
+    return samp ? (int)((opq * 100u) / samp) : 0;
+}
+
+static void blit_back_layer(const bt_back_layer *L, uint8_t *fb_rgba, unsigned fb_w, unsigned fb_h,
+                            int scroll_x, int scroll_y, int div, int force_opaque) {
+    if (!L || !L->rgba || L->width == 0 || L->height == 0) return;
+    int sx0 = scroll_x / div;
+    int sy0 = scroll_y / div;
+    for (unsigned y = 0; y < fb_h; ++y) {
+        int sy = (int)y + sy0;
+        sy %= (int)L->height;
+        if (sy < 0) sy += (int)L->height;
+        for (unsigned x = 0; x < fb_w; ++x) {
+            int sx = (int)x + sx0;
+            sx %= (int)L->width;
+            if (sx < 0) sx += (int)L->width;
+            const uint8_t *src = L->rgba + ((size_t)sy * L->width + (size_t)sx) * 4u;
+            uint8_t *dst = fb_rgba + ((size_t)y * fb_w + x) * 4u;
+            if (force_opaque || src[3] != 0u) {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255u;
+            }
+        }
+    }
+}
+
 void bt_back_render(const bt_back_set *bs, uint8_t *fb_rgba, unsigned fb_w, unsigned fb_h,
                     int scroll_x, int scroll_y) {
     if (!bs || !fb_rgba || bs->layer_count <= 0) return;
-    for (int li = bs->layer_count - 1; li >= 0; --li) {
-        const bt_back_layer *L = &bs->layers[li];
-        if (!L->rgba || L->width == 0 || L->height == 0) continue;
-        int div = (li == bs->layer_count - 1) ? 2 : 1;
-        int sx0 = (scroll_x / div);
-        int sy0 = (scroll_y / div);
-        for (unsigned y = 0; y < fb_h; ++y) {
-            int sy = (int)y + sy0;
-            sy %= (int)L->height;
-            if (sy < 0) sy += (int)L->height;
-            for (unsigned x = 0; x < fb_w; ++x) {
-                int sx = (int)x + sx0;
-                sx %= (int)L->width;
-                if (sx < 0) sx += (int)L->width;
-                const uint8_t *src = L->rgba + ((size_t)sy * L->width + (size_t)sx) * 4u;
-                uint8_t *dst = fb_rgba + ((size_t)y * fb_w + x) * 4u;
-                if (li == bs->layer_count - 1 || src[3] != 0) {
-                    dst[0] = src[0];
-                    dst[1] = src[1];
-                    dst[2] = src[2];
-                    dst[3] = 255u;
-                }
-            }
+
+    int pct[BT_BACK_MAX_LAYERS];
+    for (int i = 0; i < bs->layer_count; ++i) {
+        pct[i] = layer_opaque_pct(&bs->layers[i]);
+    }
+
+    /* Some worlds (HAUNTED, GARDEN, SPACE) store the far sky/starfield at L[0]
+     * and midground scenery (cath7c.bgr, tutbck4.bgr, earth.bgr) at L[1..3],
+     * whereas DESERT and PSYCH store foreground-to-background (L[0] sparse .. L[3] solid). */
+    int sky_first = (bs->layer_count >= 3 && pct[0] >= 50 &&
+                     (pct[1] < pct[0] || pct[2] < 50));
+
+    if (sky_first) {
+        int order[BT_BACK_MAX_LAYERS];
+        int count = 0;
+        int last = bs->layer_count - 1;
+        /* If L[last] is a deep void/mist plane (e.g. haunt.bgr, 98% opaque) and L[0] has
+         * transparent lower void (sky02f.bgr, 65% opaque), lay L[last] underneath L[0]. */
+        int last_as_void = (pct[0] < 95 && pct[last] >= 90 && !is_rbg0_aux_plane(bs->layers[last].name));
+        if (last_as_void) {
+            order[count++] = last;
         }
+        order[count++] = 0;
+        for (int i = 1; i < bs->layer_count; ++i) {
+            if (last_as_void && i == last) continue;
+            if (is_rbg0_aux_plane(bs->layers[i].name)) continue;
+            if (pct[i] >= 95 && pct[0] >= 95) continue; /* duplicate full-opaque star/sky plane */
+            order[count++] = i;
+        }
+        for (int oi = 0; oi < count; ++oi) {
+            int li = order[oi];
+            int div = (oi == 0) ? 2 : 1;
+            blit_back_layer(&bs->layers[li], fb_rgba, fb_w, fb_h, scroll_x, scroll_y, div, oi == 0);
+        }
+        return;
+    }
+
+    for (int li = bs->layer_count - 1; li >= 0; --li) {
+        int div = (li == bs->layer_count - 1) ? 2 : 1;
+        blit_back_layer(&bs->layers[li], fb_rgba, fb_w, fb_h, scroll_x, scroll_y, div,
+                        li == bs->layer_count - 1);
     }
 }

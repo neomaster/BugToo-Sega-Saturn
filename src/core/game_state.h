@@ -133,6 +133,13 @@ typedef struct {
     int title_stage; /* 0 = PRESS START, 1 = MAIN MENU, 2 = 1P/2P, 3 = SELECT HERO */
     int title_cursor;
     int player_count; /* 1 = 1 PLAYER, 2 = 2 PLAYERS */
+    int active_player; /* 0 = Player 1, 1 = Player 2 */
+    int hero_select_player; /* 0 = P1 choosing, 1 = P2 choosing */
+    uint8_t p_hero[2];
+    uint32_t p_lives[2];
+    uint32_t p_score[2];
+    uint32_t p_coins[2];
+    int turn_banner_timer;
     int save_notice_timer;
     int world_cursor;
     int stage_in_world_cursor;

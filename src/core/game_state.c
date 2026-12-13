@@ -730,6 +730,17 @@ int bt_game_init(bt_game *g, cdimage *cd, const char *save_path, bt_audio_cb aud
     g->volume = 15u;
     g->show_hud = 1;
     g->player_count = 1;
+    g->active_player = 0;
+    g->hero_select_player = 0;
+    g->p_hero[0] = 0u;
+    g->p_hero[1] = 1u;
+    g->p_lives[0] = 3u;
+    g->p_lives[1] = 3u;
+    g->p_score[0] = 0u;
+    g->p_score[1] = 0u;
+    g->p_coins[0] = 0u;
+    g->p_coins[1] = 0u;
+    g->turn_banner_timer = 0;
     g->cheat_level_id = 1;
     g->cheat_music_id = 2;
     g->continue_level_id = 1;
@@ -856,6 +867,46 @@ static uint32_t current_hero_frame(const bt_game *g) {
     return bt_sprite_seq_frame(sp, seq, g->anim_tick);
 }
 
+static void sync_active_player_save(bt_game *g) {
+    int ap = (g->active_player & 1);
+    g->p_hero[ap] = (uint8_t)(g->save.hero % 3u);
+    g->p_lives[ap] = g->save.lives;
+    g->p_score[ap] = g->save.score;
+    g->p_coins[ap] = g->save.coins;
+}
+
+static int finish_life_loss(bt_game *g) {
+    if (g->save.lives > 0u) g->save.lives--;
+    sync_active_player_save(g);
+    if (g->player_count == 2) {
+        int ap = (g->active_player & 1);
+        int other = 1 - ap;
+        if (g->p_lives[other] > 0u) {
+            g->active_player = other;
+            g->save.hero = g->p_hero[other];
+            g->save.lives = g->p_lives[other];
+            g->save.score = g->p_score[other];
+            g->save.coins = g->p_coins[other];
+            g->turn_banner_timer = 90;
+            bt_game_load_level(g, g->current_level_id);
+            g->mode = BT_MODE_PLAYING;
+            return 1;
+        }
+    }
+    if (g->save.lives == 0u) {
+        g->continue_level_id = g->current_level_id;
+        bt_game_load_level(g, 55);
+        return 1;
+    }
+    g->hp = 3;
+    g->invuln_timer = 45;
+    g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
+    g->vx = g->vy = g->vz = 0.0f;
+    g->grid_dir_x = 0.0f; g->grid_dir_z = 0.0f;
+    g->on_ground = 1;
+    return 0;
+}
+
 static int damage_hero(bt_game *g) {
     if (g->invuln_timer > 0 || g->crush_timer > 0) return 0;
     g->hp--;
@@ -866,13 +917,15 @@ static int damage_hero(bt_game *g) {
     g->floating = 0;
     play_sfx(g, 4);
     if (g->hp <= 0) {
-        if (g->save.lives <= 1u) {
+        if (g->save.lives <= 1u &&
+            !(g->player_count == 2 && g->p_lives[1 - (g->active_player & 1)] > 0u)) {
             g->save.lives = 0u;
+            sync_active_player_save(g);
             g->continue_level_id = g->current_level_id;
             bt_game_load_level(g, 55);
             return 1;
         }
-        /* Play BUG CRUSH death animation/timer before life decrement & respawn */
+        /* Play BUG CRUSH death animation/timer before life decrement & respawn / 2P turn switch */
         g->crush_timer = 45;
         g->vx = 0.0f;
         g->vy = 0.0f;
@@ -1053,18 +1106,7 @@ static void step_playing(bt_game *g) {
         g->crush_timer--;
         g->anim_tick++;
         if (g->crush_timer == 0) {
-            if (g->save.lives > 0u) g->save.lives--;
-            if (g->save.lives == 0u) {
-                g->continue_level_id = g->current_level_id;
-                bt_game_load_level(g, 55);
-                return;
-            }
-            g->hp = 3;
-            g->invuln_timer = 45;
-            g->px = g->spawn_x; g->py = g->spawn_y; g->pz = g->spawn_z;
-            g->vx = g->vy = g->vz = 0.0f;
-            g->grid_dir_x = 0.0f; g->grid_dir_z = 0.0f;
-            g->on_ground = 1;
+            finish_life_loss(g);
         }
         return;
     }
@@ -1604,6 +1646,7 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
     g->total_frames++;
     g->mode_timer++;
     if (g->save_notice_timer > 0) g->save_notice_timer--;
+    if (g->turn_banner_timer > 0) g->turn_banner_timer--;
 
     switch (g->mode) {
         case BT_MODE_LEGALS:
@@ -1663,6 +1706,16 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
                 if (g->pad.pressed & BT_PAD_C) {
                     g->title_stage = 1;
                 } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
+                    g->active_player = 0;
+                    g->hero_select_player = 0;
+                    g->p_hero[0] = (uint8_t)(g->save.hero % 3u);
+                    g->p_hero[1] = (uint8_t)((g->p_hero[0] + 1u) % 3u);
+                    g->p_lives[0] = g->save.lives > 0u ? g->save.lives : 3u;
+                    g->p_lives[1] = 3u;
+                    g->p_score[0] = 0u;
+                    g->p_score[1] = 0u;
+                    g->p_coins[0] = 0u;
+                    g->p_coins[1] = 0u;
                     g->title_stage = 3; /* SELECT HERO */
                     play_sfx(g, 0);
                 }
@@ -1678,14 +1731,38 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
                     play_sfx(g, 0);
                 }
                 if (g->pad.pressed & BT_PAD_C) {
-                    g->title_stage = 2;
+                    if (g->player_count == 2 && g->hero_select_player == 1) {
+                        g->hero_select_player = 0;
+                        g->save.hero = g->p_hero[0];
+                    } else {
+                        g->title_stage = 2;
+                    }
                 } else if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
-                    int ncamp = 0;
-                    const int *camp = bt_campaign_full_order(&ncamp);
-                    int lid = camp[g->current_campaign_idx % ncamp];
-                    const bt_level_entry *lev = bt_level_get(lid);
-                    if (lev && lev->intro_avi >= 0) bt_game_start_avi(g, lev->intro_avi, BT_MODE_PLAYING, lid);
-                    else bt_game_load_level(g, lid);
+                    if (g->player_count == 2 && g->hero_select_player == 0) {
+                        g->p_hero[0] = (uint8_t)(g->save.hero % 3u);
+                        g->hero_select_player = 1;
+                        g->p_hero[1] = (uint8_t)((g->p_hero[0] + 1u) % 3u);
+                        g->save.hero = g->p_hero[1];
+                        play_sfx(g, 0);
+                    } else {
+                        if (g->player_count == 2) {
+                            g->p_hero[1] = (uint8_t)(g->save.hero % 3u);
+                            g->active_player = 0;
+                            g->save.hero = g->p_hero[0];
+                            g->save.lives = g->p_lives[0];
+                            g->save.score = g->p_score[0];
+                            g->save.coins = g->p_coins[0];
+                            g->turn_banner_timer = 90;
+                        } else {
+                            g->p_hero[0] = (uint8_t)(g->save.hero % 3u);
+                        }
+                        int ncamp = 0;
+                        const int *camp = bt_campaign_full_order(&ncamp);
+                        int lid = camp[g->current_campaign_idx % ncamp];
+                        const bt_level_entry *lev = bt_level_get(lid);
+                        if (lev && lev->intro_avi >= 0) bt_game_start_avi(g, lev->intro_avi, BT_MODE_PLAYING, lid);
+                        else bt_game_load_level(g, lid);
+                    }
                 }
             }
             break;
@@ -1843,6 +1920,10 @@ void bt_game_step(bt_game *g, uint32_t pad_buttons) {
             if (g->pad.pressed & (BT_PAD_START | BT_PAD_A | BT_PAD_B)) {
                 if (g->continue_cursor == 0) {
                     g->save.lives = 3u;
+                    g->p_lives[0] = 3u;
+                    g->p_lives[1] = 3u;
+                    g->active_player = 0;
+                    if (g->player_count == 2) g->save.hero = g->p_hero[0];
                     g->hp = 3;
                     bt_game_load_level(g, g->continue_level_id > 0 ? g->continue_level_id : 1);
                 } else {
@@ -1878,16 +1959,145 @@ static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
     }
 }
 
+static void draw_bugtext_centered(bt_game *g, int cx, int baseline_y,
+                                  const char *text, float scale, int dim) {
+    if (!g || !text || !text[0]) return;
+    const bt_sprite_pack *sp = NULL;
+    for (int i = 0; i < g->actr_count; ++i) {
+        if (g->actr_bank[i].valid && g->actr_bank[i].frame_count >= 60u &&
+            strstr(g->actr_bank[i].name, "bugtext") != NULL) {
+            sp = &g->actr_bank[i];
+            break;
+        }
+    }
+    if (!sp) {
+        int len = (int)strlen(text);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, cx - (len * 6) / 2, baseline_y - 10,
+                            text, dim ? 185 : 255, dim ? 210 : 255, dim ? 175 : 100);
+        return;
+    }
+
+    /* Decode each glyph once and compute its tight opaque X bounds for Saturn-authentic kerning */
+    typedef struct {
+        uint8_t *rgba;
+        int w, h;
+        int min_x, max_x;
+        int advance;
+    } bt_glyph_tmp;
+
+    bt_glyph_tmp glyphs[48];
+    int ng = 0;
+    int total_w = 0;
+    int space_adv = (int)(16.0f * scale);
+    if (space_adv < 5) space_adv = 5;
+    int pad_adv = (int)(2.5f * scale);
+    if (pad_adv < 1) pad_adv = 1;
+
+    for (const char *p = text; *p && ng < 48; ++p) {
+        bt_glyph_tmp *gl = &glyphs[ng++];
+        memset(gl, 0, sizeof(*gl));
+        unsigned char ch = (unsigned char)*p;
+        if (ch == ' ') {
+            gl->advance = space_adv;
+            total_w += gl->advance;
+            continue;
+        }
+        if (ch < 33u || (uint32_t)(ch - 33u) >= sp->frame_count) {
+            gl->advance = space_adv;
+            total_w += gl->advance;
+            continue;
+        }
+        uint32_t fidx = (uint32_t)(ch - 33u);
+        const bt_spr_frame_info *fi = &sp->frames[fidx];
+        size_t cap = (size_t)fi->w * fi->h * 4u;
+        if (fi->w == 0 || fi->h == 0 || cap == 0) {
+            gl->advance = space_adv;
+            total_w += gl->advance;
+            continue;
+        }
+        gl->rgba = (uint8_t *)malloc(cap);
+        if (!gl->rgba || bt_sprite_decode_frame(sp, fidx, gl->rgba, cap) != 0) {
+            free(gl->rgba);
+            gl->rgba = NULL;
+            gl->advance = space_adv;
+            total_w += gl->advance;
+            continue;
+        }
+        gl->w = (int)fi->w;
+        gl->h = (int)fi->h;
+        gl->min_x = gl->w;
+        gl->max_x = -1;
+        for (int sy = 0; sy < gl->h; ++sy) {
+            for (int sx = 0; sx < gl->w; ++sx) {
+                if (gl->rgba[((size_t)sy * (size_t)gl->w + (size_t)sx) * 4u + 3u] != 0u) {
+                    if (sx < gl->min_x) gl->min_x = sx;
+                    if (sx > gl->max_x) gl->max_x = sx;
+                }
+            }
+        }
+        if (gl->max_x < gl->min_x) {
+            gl->min_x = 0;
+            gl->max_x = gl->w - 1;
+        }
+        int tight_w = gl->max_x - gl->min_x + 1;
+        int dw = (int)((float)tight_w * scale + 0.5f);
+        if (dw < 2) dw = 2;
+        gl->advance = dw + pad_adv;
+        total_w += gl->advance;
+    }
+    if (total_w > pad_adv) total_w -= pad_adv;
+
+    int cur_x = cx - total_w / 2;
+    for (int i = 0; i < ng; ++i) {
+        const bt_glyph_tmp *gl = &glyphs[i];
+        if (gl->rgba) {
+            int tight_w = gl->max_x - gl->min_x + 1;
+            int dw = (int)((float)tight_w * scale + 0.5f);
+            int dh = (int)((float)gl->h * scale + 0.5f);
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            int y0 = baseline_y - dh;
+            for (int dy = 0; dy < dh; ++dy) {
+                int py = y0 + dy;
+                if (py < 0 || py >= (int)BT_FB_H) continue;
+                int sy = (dy * gl->h) / dh;
+                for (int dx = 0; dx < dw; ++dx) {
+                    int px = cur_x + dx;
+                    if (px < 0 || px >= (int)BT_FB_W) continue;
+                    int sx = gl->min_x + (dx * tight_w) / dw;
+                    const uint8_t *src = gl->rgba + ((size_t)sy * (size_t)gl->w + (size_t)sx) * 4u;
+                    if (src[3] == 0u) continue;
+                    uint8_t *dst = g->fb + ((size_t)py * BT_FB_W + (size_t)px) * 4u;
+                    if (dim) {
+                        dst[0] = (uint8_t)((src[0] * 175u) >> 8);
+                        dst[1] = (uint8_t)((src[1] * 175u) >> 8);
+                        dst[2] = (uint8_t)((src[2] * 175u) >> 8);
+                    } else {
+                        dst[0] = src[0];
+                        dst[1] = src[1];
+                        dst[2] = src[2];
+                    }
+                    dst[3] = 255u;
+                }
+            }
+            free(gl->rgba);
+        }
+        cur_x += gl->advance;
+    }
+}
+
 static void render_stage_background(bt_game *g) {
     if (g->back.layer_count > 0) {
-        if (g->mode == BT_MODE_TITLE && g->title_stage == 3 && g->back.layer_count >= 2) {
+        if (g->mode == BT_MODE_TITLE) {
             bt_back_set bg_only;
-            bg_only.layers[0] = g->back.layers[1];
+            int li = (g->title_stage == 3 && g->back.layer_count >= 2) ? 1 : 0;
+            bg_only.layers[0] = g->back.layers[li];
             bg_only.layer_count = 1;
             bt_back_render(&bg_only, g->fb, BT_FB_W, BT_FB_H, 0, 0);
             return;
         }
         int sx = 0;
+        int sy = 0;
         if (g->mode == BT_MODE_PLAYING) {
             const bt_level_entry *lev = bt_level_get(g->current_level_id);
             if (lev && lev->kind == BT_KIND_WORLD_SEL) {
@@ -1895,13 +2105,14 @@ static void render_stage_background(bt_game *g) {
                               ? (int)((g->back.layers[0].width - BT_FB_W) / 2u)
                               : 0;
                 sx = base_sx + (int)((g->px - g->spawn_x) * 0.25f);
+                if (g->current_level_id == 41) sy = 34; /* Align HAUNTSEL cathedral spires with Saturn */
             } else {
                 sx = (int)(g->px * 0.25f);
             }
         } else if (g->mode != BT_MODE_TITLE && g->mode != BT_MODE_LEGALS) {
             sx = (int)(g->total_frames / 3u);
         }
-        bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, 0);
+        bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, sy);
     } else {
         fill_gradient(g->fb, 20, 32, 72, 10, 16, 36);
     }
@@ -1963,8 +2174,7 @@ void bt_game_render(bt_game *g) {
             static const int k_slots[3]      = { 1, 2, 3 }; /* bugtitl, magtitl, suptitl */
             static const unsigned k_vis_ids[3] = { 0u, 1u, 2u };
             static const int k_hx[3]         = { 76, 160, 244 };
-            const char *p_lbl = (g->player_count == 2) ? "PLAYER 2" : "PLAYER 1";
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 124, 42, "SELECT HERO:", 220, 255, 90);
+            draw_bugtext_centered(g, 160, 66, "SELECT HERO:", 0.56f, 0);
             for (int vi = 0; vi < 3; ++vi) {
                 unsigned hid = k_vis_ids[vi];
                 int sel = ((g->save.hero % 3u) == hid);
@@ -1980,8 +2190,13 @@ void bt_game_render(bt_game *g) {
                     bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, k_hx[vi] - 24, 120, k_heroes[hid],
                                         sel ? 255 : 190, sel ? 255 : 205, sel ? 100 : 220);
                 }
+                if (g->player_count == 2 && g->hero_select_player == 1 && (g->p_hero[0] % 3u) == hid) {
+                    draw_bugtext_centered(g, k_hx[vi], sel ? 196 : 178, "PLAYER 1", 0.30f, 1);
+                }
                 if (sel) {
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, k_hx[vi] - 24, 164, p_lbl, 220, 255, 90);
+                    const char *p_lbl = (g->player_count == 2 && g->hero_select_player == 1)
+                                        ? "PLAYER 2" : "PLAYER 1";
+                    draw_bugtext_centered(g, k_hx[vi], 178, p_lbl, 0.34f, 0);
                 }
             }
             return;
@@ -2009,29 +2224,23 @@ void bt_game_render(bt_game *g) {
         }
         if (g->title_stage == 0) {
             if ((g->total_frames % 32u) < 24u) {
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 206, "PRESS START", 255, 235, 90);
+                draw_bugtext_centered(g, 160, 214, "PRESS START", 0.40f, 0);
             }
         } else if (g->title_stage == 1) {
             static const char *const k_title_items[2] = { "START GAME", "OPTIONS" };
             for (int i = 0; i < 2; ++i) {
-                int y = 186 + i * 16;
+                int y = 204 + i * 24;
                 int sel = (i == (g->title_cursor & 1));
-                if (sel) {
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, ">", 255, 255, 90);
-                }
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, k_title_items[i],
-                                    sel ? 255 : 185, sel ? 255 : 210, sel ? 100 : 175);
+                float sc = sel ? (0.44f + 0.02f * sinf((float)g->total_frames * 0.15f)) : 0.38f;
+                draw_bugtext_centered(g, 160, y, k_title_items[i], sc, !sel);
             }
         } else if (g->title_stage == 2) {
             static const char *const k_p_items[2] = { "1 PLAYER", "2 PLAYERS" };
             for (int i = 0; i < 2; ++i) {
-                int y = 186 + i * 16;
+                int y = 204 + i * 24;
                 int sel = (i == ((g->player_count == 2) ? 1 : 0));
-                if (sel) {
-                    bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 110, y, ">", 255, 255, 90);
-                }
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 122, y, k_p_items[i],
-                                    sel ? 255 : 185, sel ? 255 : 210, sel ? 100 : 175);
+                float sc = sel ? (0.44f + 0.02f * sinf((float)g->total_frames * 0.15f)) : 0.38f;
+                draw_bugtext_centered(g, 160, y, k_p_items[i], sc, !sel);
             }
         }
         return;
@@ -2276,7 +2485,7 @@ void bt_game_render(bt_game *g) {
                     sq = (uint32_t)g->ai_world.actors[SP->vm_idx].seq_id % psp->seq_count;
                 }
                 uint32_t fr = bt_sprite_seq_frame(psp, sq, g->total_frames);
-                float pscale = 180.0f / depth;
+                float pscale = (SP->actor_id == 84u) ? (240.0f / depth) : (180.0f / depth);
                 float prop_depth = (SP->actor_id == 84u) ? (depth - 48.0f) : depth;
                 if (prop_depth < 16.0f) prop_depth = 16.0f;
                 bt_sprite_blit_z(psp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
@@ -2417,7 +2626,11 @@ void bt_game_render(bt_game *g) {
             }
         }
         char left_hud[32];
-        snprintf(left_hud, sizeof(left_hud), "X%u", g->save.lives);
+        if (g->player_count == 2) {
+            snprintf(left_hud, sizeof(left_hud), "P%d X%u", (g->active_player & 1) + 1, g->save.lives);
+        } else {
+            snprintf(left_hud, sizeof(left_hud), "X%u", g->save.lives);
+        }
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 40, BT_FB_H - 20, left_hud, 255, 245, 140);
 
         const bt_sprite_pack *col_sp = bt_game_find_actor_sprite(g, 29u);
@@ -2433,6 +2646,12 @@ void bt_game_render(bt_game *g) {
         char right_hud[48];
         snprintf(right_hud, sizeof(right_hud), "%02d  %06u", g->coins_collected, g->save.score);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, BT_FB_W - 64, BT_FB_H - 21, right_hud, 255, 245, 160);
+    }
+    if (g->turn_banner_timer > 0 && g->player_count == 2 && !g->paused) {
+        char tb[32];
+        snprintf(tb, sizeof(tb), "PLAYER %d READY!", (g->active_player & 1) + 1);
+        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 96, 18, 128, 18, 8, 14, 30, 195);
+        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 114, 23, tb, 140, 255, 130);
     }
     if (g->paused) {
         static const char *const k_pause_items[4] = {
