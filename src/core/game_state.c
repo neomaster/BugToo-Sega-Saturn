@@ -139,7 +139,8 @@ static int can_step_to(const bt_game *g, float nx, float nz, float py) {
         }
         float rad = bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, g->px, g->pz, 31.0f, 52.0f)
                     ? 14.0f : 31.0f;
-        if (bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, nx, nz, rad, 52.0f)) {
+        if (!(rad == 14.0f && bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, g->px, g->pz, 14.0f, 52.0f)) &&
+            bt_bmap_wall_blocked(&g->bmap, g->px, py, g->pz, nx, nz, rad, 52.0f)) {
             return 0;
         }
     }
