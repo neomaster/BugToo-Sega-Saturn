@@ -1208,18 +1208,15 @@ static void step_playing(bt_game *g) {
         g->vx = 0.0f;
         g->vz = 0.0f;
         if (g->on_ground && move_speed > 0.0f) {
-            float tx = (g->grid_dir_x > 0.0f) ? (ceilf((g->px - 33.0f) / 64.0f) * 64.0f + 32.0f)
-                     : (g->grid_dir_x < 0.0f) ? (floorf((g->px - 31.0f) / 64.0f) * 64.0f + 32.0f)
-                                              : (floorf(g->px / 64.0f) * 64.0f + 32.0f);
-            float tz = (g->grid_dir_z > 0.0f) ? (ceilf((g->pz - 33.0f) / 64.0f) * 64.0f + 32.0f)
-                     : (g->grid_dir_z < 0.0f) ? (floorf((g->pz - 31.0f) / 64.0f) * 64.0f + 32.0f)
-                                              : (floorf(g->pz / 64.0f) * 64.0f + 32.0f);
+            /* Settle smoothly onto the nearest 64-unit tile center without forced long slides */
+            float tx = floorf(g->px / 64.0f) * 64.0f + 32.0f;
+            float tz = floorf(g->pz / 64.0f) * 64.0f + 32.0f;
             float dx = tx - g->px;
             float dz = tz - g->pz;
             if (fabsf(dx) <= move_speed) { g->px = tx; g->grid_dir_x = 0.0f; }
-            else if (fabsf(dx) < 64.0f) { g->vx = (dx > 0.0f ? 1.0f : -1.0f) * move_speed; }
+            else if (fabsf(dx) <= 32.0f) { g->vx = (dx > 0.0f ? 1.0f : -1.0f) * move_speed; }
             if (fabsf(dz) <= move_speed) { g->pz = tz; g->grid_dir_z = 0.0f; }
-            else if (fabsf(dz) < 64.0f) { g->vz = (dz > 0.0f ? 1.0f : -1.0f) * move_speed; }
+            else if (fabsf(dz) <= 32.0f) { g->vz = (dz > 0.0f ? 1.0f : -1.0f) * move_speed; }
         }
     }
     if (fabsf(g->vx) > 0.1f || fabsf(g->vz) > 0.1f) {
@@ -1305,13 +1302,14 @@ static void step_playing(bt_game *g) {
     const bt_level_entry *step_lev = bt_level_get(g->current_level_id);
     int is_hub = (step_lev && step_lev->kind == BT_KIND_WORLD_SEL && !g->autoplay);
     int hub_ok_x = 1, hub_ok_z = 1;
-    if (is_hub && g->on_ground) {
+    if (is_hub) {
+        float hub_ref_y = g->on_ground ? g->py : g->last_ground_y;
         int hf = 0;
-        float fy_x = query_world_floor_y(g, g->px + g->vx, g->pz, g->py + 24.0f, &hf);
-        if (!hf || fy_x < g->py - 48.0f) hub_ok_x = 0;
+        float fy_x = query_world_floor_y(g, g->px + g->vx, g->pz, hub_ref_y + 24.0f, &hf);
+        if (!hf || fy_x < hub_ref_y - 48.0f) hub_ok_x = 0;
         hf = 0;
-        float fy_z = query_world_floor_y(g, g->px, g->pz + g->vz, g->py + 24.0f, &hf);
-        if (!hf || fy_z < g->py - 48.0f) hub_ok_z = 0;
+        float fy_z = query_world_floor_y(g, g->px, g->pz + g->vz, hub_ref_y + 24.0f, &hf);
+        if (!hf || fy_z < hub_ref_y - 48.0f) hub_ok_z = 0;
     }
     if (hub_ok_x && can_step_to(g, g->px + g->vx, g->pz, g->py)) {
         g->px += g->vx;
@@ -1349,7 +1347,9 @@ static void step_playing(bt_game *g) {
     int has_floor = 0;
     float max_step_y = g->on_ground ? (prev_py + 24.0f) : (prev_py + 8.0f);
     float floor_y = query_world_floor_y(g, g->px, g->pz, max_step_y, &has_floor);
-    if (g->vy <= 0.0f && has_floor && g->py <= floor_y && floor_y <= max_step_y) {
+    int down_slope = (g->on_ground && g->vy <= 0.0f && has_floor &&
+                      floor_y >= prev_py - 20.0f && floor_y <= max_step_y);
+    if ((g->vy <= 0.0f && has_floor && g->py <= floor_y && floor_y <= max_step_y) || down_slope) {
         g->py = floor_y;
         g->vy = 0.0f;
         g->on_ground = 1;

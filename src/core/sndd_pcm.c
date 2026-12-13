@@ -36,8 +36,8 @@ static unsigned ton_sample_rate_from_layer(const uint8_t *lay) {
     unsigned rate = k_neutral;
     if (lay[24] == 0xE0u) {
         unsigned note = (unsigned)lay[25];
-        /* Neutrals and out-of-band stay at 11025 Hz */
-        if (note >= 0x24u && note <= 0x6Cu && note != 0x50u && note != 0x54u) {
+        /* Standard SCSP .TON neutral base notes (0x3C=C4, 0x50, 0x54=C6) stay at 11025 Hz */
+        if (note >= 0x24u && note <= 0x6Cu && note != 0x3Cu && note != 0x50u && note != 0x54u) {
             int semis = (int)note - (int)0x50;
             unsigned long long r = (unsigned long long)k_neutral;
             if (semis > 0) {
@@ -80,8 +80,8 @@ static void add_ton_bank(const uint8_t *ton, size_t ton_size, bt_sndd_bank *out)
             size_t lo = (size_t)voff + 4u + (size_t)li * 32u;
             if (lo + 32u > ton_size) break;
             const uint8_t *lay = ton + lo;
-            /* Ignore SCSP dummy/sentinel address tags (e.g. 0xF0200) */
-            if ((lay[2] & 0x80u) != 0u) continue;
+            /* Note: lay[2] bit 7 is SCSP PEON (valid voice flag), not a sentinel;
+             * bogus/sentinel addresses (e.g. 0xF0200) are rejected by bounds check below. */
 
             uint32_t sa = (((uint32_t)lay[3] & 0x0Fu) << 16) |
                           ((uint32_t)lay[4] << 8) | (uint32_t)lay[5];

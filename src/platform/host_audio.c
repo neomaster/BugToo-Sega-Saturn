@@ -214,15 +214,6 @@ static volatile LONG g_muted = 0;
 static volatile LONG g_stereo = 1;
 static volatile LONG g_vol_level = 15;
 
-static DWORD vol_word(void) {
-    if (g_muted) return 0u;
-    LONG lvl = g_vol_level;
-    if (lvl < 0) lvl = 0;
-    if (lvl > 15) lvl = 15;
-    DWORD w = (DWORD)((lvl * 0xFFFF) / 15);
-    return w | (w << 16);
-}
-
 struct bt_host_audio {
     HWAVEOUT hwo;
     HANDLE thread;
@@ -300,19 +291,70 @@ static DWORD WINAPI cdda_thread_proc(LPVOID arg) {
 
 static DWORD WINAPI pcm16_thread_proc(LPVOID arg) {
     bt_host_audio *a = (bt_host_audio *)arg;
-    WAVEHDR hdr;
-    memset(&hdr, 0, sizeof(hdr));
-    hdr.lpData = (LPSTR)a->pcm_copy;
-    hdr.dwBufferLength = (DWORD)(a->pcm_samples * sizeof(int16_t));
-    waveOutPrepareHeader(a->hwo, &hdr, sizeof(WAVEHDR));
-    waveOutSetVolume(a->hwo, vol_word());
-    waveOutWrite(a->hwo, &hdr, sizeof(WAVEHDR));
-    while (!a->stop_flag && (hdr.dwFlags & WHDR_DONE) == 0) {
-        waveOutSetVolume(a->hwo, vol_word());
-        Sleep(15);
+    enum { NBUFS = 4, CHUNK_SAMPLES = 4096 };
+    int16_t *bufs[NBUFS];
+    WAVEHDR hdrs[NBUFS];
+    memset(hdrs, 0, sizeof(hdrs));
+
+    for (int i = 0; i < NBUFS; ++i) {
+        bufs[i] = (int16_t *)calloc(CHUNK_SAMPLES, sizeof(int16_t));
+        if (!bufs[i]) {
+            for (int j = 0; j < i; ++j) {
+                waveOutUnprepareHeader(a->hwo, &hdrs[j], sizeof(WAVEHDR));
+                free(bufs[j]);
+            }
+            return 1;
+        }
+        hdrs[i].lpData = (LPSTR)bufs[i];
+        hdrs[i].dwBufferLength = (DWORD)(CHUNK_SAMPLES * sizeof(int16_t));
+        waveOutPrepareHeader(a->hwo, &hdrs[i], sizeof(WAVEHDR));
     }
+
+    size_t pos = 0;
+    while (!a->stop_flag) {
+        int any_in_queue = 0;
+        int queued_any = 0;
+        LONG lvl = g_muted ? 0 : g_vol_level;
+        if (lvl < 0) lvl = 0;
+        if (lvl > 15) lvl = 15;
+
+        for (int i = 0; i < NBUFS && !a->stop_flag; ++i) {
+            if ((hdrs[i].dwFlags & WHDR_INQUEUE) != 0) {
+                any_in_queue = 1;
+                continue;
+            }
+            if (pos >= a->pcm_samples) continue;
+            size_t take = a->pcm_samples - pos;
+            if (take > (size_t)CHUNK_SAMPLES) take = (size_t)CHUNK_SAMPLES;
+            memcpy(bufs[i], a->pcm_copy + pos, take * sizeof(int16_t));
+            pos += take;
+
+            if (!g_stereo && a->channels == 2u) {
+                for (size_t f = 0; f + 1u < take; f += 2u) {
+                    int16_t m = (int16_t)(((int)bufs[i][f] + (int)bufs[i][f + 1u]) / 2);
+                    bufs[i][f] = m;
+                    bufs[i][f + 1u] = m;
+                }
+            }
+            if (lvl < 15) {
+                for (size_t k = 0; k < take; ++k) {
+                    bufs[i][k] = (int16_t)(((int32_t)bufs[i][k] * (int32_t)lvl) / 15);
+                }
+            }
+            hdrs[i].dwBufferLength = (DWORD)(take * sizeof(int16_t));
+            waveOutWrite(a->hwo, &hdrs[i], sizeof(WAVEHDR));
+            queued_any = 1;
+            any_in_queue = 1;
+        }
+        if (pos >= a->pcm_samples && !any_in_queue) break;
+        Sleep(queued_any ? 8 : 15);
+    }
+
     waveOutReset(a->hwo);
-    waveOutUnprepareHeader(a->hwo, &hdr, sizeof(WAVEHDR));
+    for (int i = 0; i < NBUFS; ++i) {
+        waveOutUnprepareHeader(a->hwo, &hdrs[i], sizeof(WAVEHDR));
+        free(bufs[i]);
+    }
     return 0;
 }
 
