@@ -6,7 +6,7 @@
 
 enum {
     SFX_VOICES = 8,
-    SFX_MAX_SAMPLES = 65536,
+    SFX_MAX_SAMPLES = 262144,
     SFX_OUT_RATE = 44100,
     SFX_ENV_LEN = 32,
     SFX_PCM_SCALE = 180
@@ -46,11 +46,16 @@ bt_sfx_mixer *bt_sfx_mixer_create(void) {
     return m;
 }
 
-void bt_sfx_mixer_destroy(bt_sfx_mixer *m) {
+void bt_sfx_mixer_clear(bt_sfx_mixer *m) {
     if (!m) return;
     for (int i = 0; i < SFX_VOICES; ++i) {
         sfx_voice_clear(&m->voices[i]);
     }
+}
+
+void bt_sfx_mixer_destroy(bt_sfx_mixer *m) {
+    if (!m) return;
+    bt_sfx_mixer_clear(m);
     free(m);
 }
 
@@ -252,8 +257,10 @@ static DWORD WINAPI cdda_thread_proc(LPVOID arg) {
     uint32_t cur = 0;
 
     while (!a->stop_flag) {
-        waveOutSetVolume(a->hwo, vol_word());
         int queued_any = 0;
+        LONG lvl = g_muted ? 0 : g_vol_level;
+        if (lvl < 0) lvl = 0;
+        if (lvl > 15) lvl = 15;
         for (int i = 0; i < NBUFS && !a->stop_flag; ++i) {
             if ((hdrs[i].dwFlags & WHDR_INQUEUE) != 0) continue;
             for (int s = 0; s < SECS_PER_BUF; ++s) {
@@ -263,13 +270,18 @@ static DWORD WINAPI cdda_thread_proc(LPVOID arg) {
                 }
                 cur++;
             }
+            int16_t *samples = (int16_t *)(void *)bufs[i];
+            size_t nframes = BUF_BYTES / 4u;
             if (!g_stereo) {
-                int16_t *samples = (int16_t *)(void *)bufs[i];
-                size_t nframes = BUF_BYTES / 4u;
                 for (size_t f = 0; f < nframes; ++f) {
                     int16_t m = (int16_t)(((int)samples[f * 2u] + (int)samples[f * 2u + 1u]) / 2);
                     samples[f * 2u] = m;
                     samples[f * 2u + 1u] = m;
+                }
+            }
+            if (lvl < 15) {
+                for (size_t k = 0; k < nframes * 2u; ++k) {
+                    samples[k] = (int16_t)(((int32_t)samples[k] * (int32_t)lvl) / 15);
                 }
             }
             waveOutWrite(a->hwo, &hdrs[i], sizeof(WAVEHDR));
@@ -441,7 +453,6 @@ static DWORD WINAPI sfx_mixer_thread_proc(LPVOID arg) {
     }
 
     while (!g_sfx_stop) {
-        waveOutSetVolume(g_sfx_hwo, vol_word());
         int queued_any = 0;
         for (int i = 0; i < SFX_NBUFS && !g_sfx_stop; ++i) {
             if ((hdrs[i].dwFlags & WHDR_INQUEUE) != 0) continue;
@@ -534,6 +545,19 @@ int bt_audio_play_pcm8(const int8_t *pcm, size_t length, unsigned rate) {
     return rc;
 }
 
+void bt_audio_clear_sfx(void) {
+    if (InterlockedCompareExchange(&g_sfx_state, SFX_STATE_READY, SFX_STATE_READY) != SFX_STATE_READY) {
+        return;
+    }
+    InterlockedIncrement(&g_sfx_play_users);
+    if (InterlockedCompareExchange(&g_sfx_state, SFX_STATE_READY, SFX_STATE_READY) == SFX_STATE_READY) {
+        EnterCriticalSection(&g_sfx_cs);
+        bt_sfx_mixer_clear(g_sfx);
+        LeaveCriticalSection(&g_sfx_cs);
+    }
+    InterlockedDecrement(&g_sfx_play_users);
+}
+
 void bt_audio_shutdown_sfx(void) {
     LONG st = InterlockedCompareExchange(&g_sfx_state, SFX_STATE_DEAD, SFX_STATE_READY);
     if (st != SFX_STATE_READY) {
@@ -585,5 +609,6 @@ void bt_audio_set_volume(unsigned level) { (void)level; }
 void bt_audio_set_muted(int muted) { (void)muted; }
 void bt_audio_set_stereo(int on) { (void)on; }
 int  bt_audio_play_pcm8(const int8_t *p, size_t l, unsigned r) { (void)p; (void)l; (void)r; return 0; }
+void bt_audio_clear_sfx(void) {}
 void bt_audio_shutdown_sfx(void) {}
 #endif

@@ -32,13 +32,16 @@ static void game_audio_cb(const bt_audio_cmd *cmd, void *user) {
         case BT_AUDIO_STOP:
             bt_audio_stop(ctx->active_stream);
             ctx->active_stream = NULL;
+            bt_audio_clear_sfx();
             break;
         case BT_AUDIO_CDDA:
             bt_audio_stop(ctx->active_stream);
+            bt_audio_clear_sfx();
             ctx->active_stream = bt_audio_start_cdda(ctx->cd, cmd->track);
             break;
         case BT_AUDIO_AVI_PCM16:
             bt_audio_stop(ctx->active_stream);
+            bt_audio_clear_sfx();
             ctx->active_stream = bt_audio_start_pcm16(cmd->pcm16, cmd->length, cmd->rate, cmd->channels);
             break;
         case BT_AUDIO_SFX_PCM8:

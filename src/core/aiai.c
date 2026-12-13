@@ -292,10 +292,21 @@ static bt_ai_actor *resolve_target_actor(bt_ai_world *w, const bt_ai_actor *self
     return NULL;
 }
 
-static void queue_sfx(bt_ai_world *w, int sfx_id) {
-    if (w->requested_sfx_count < 8) {
-        w->requested_sfx[w->requested_sfx_count++] = sfx_id;
+static void queue_sfx(bt_ai_world *w, const bt_ai_actor *src, int sfx_id) {
+    if (!w || w->requested_sfx_count >= 8) return;
+    if (src && w->hero_idx >= 0 && w->hero_idx < w->actor_count &&
+        src != &w->actors[w->hero_idx]) {
+        const bt_ai_actor *H = &w->actors[w->hero_idx];
+        int32_t dx = src->x - H->x; if (dx < 0) dx = -dx;
+        int32_t dy = src->y - H->y; if (dy < 0) dy = -dy;
+        int32_t dz = src->z - H->z; if (dz < 0) dz = -dz;
+        /* Only emit ambient/enemy SFX when actor is within audible range of the hero */
+        if (dx > (380 << 16) || dz > (380 << 16) || dy > (240 << 16)) return;
     }
+    for (int i = 0; i < w->requested_sfx_count; ++i) {
+        if (w->requested_sfx[i] == sfx_id) return;
+    }
+    w->requested_sfx[w->requested_sfx_count++] = sfx_id;
 }
 
 void bt_ai_world_init(bt_ai_world *w, const bt_aiai_bank *bank) {
@@ -935,7 +946,7 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 int32_t sfx = read_arg16(sc, A, &pc);
                 uint16_t seq = (uint16_t)read_arg16(sc, A, &pc);
                 T->seq_id = seq;
-                if ((T->flags & 0x40u) == 0u) queue_sfx(w, sfx);
+                if ((T->flags & 0x40u) == 0u) queue_sfx(w, T, sfx);
                 break;
             }
             case 0x96u: {
@@ -1010,7 +1021,7 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
                 (void)read_arg16(sc, A, &pc);
                 (void)read_arg32(sc, A, &pc);
                 (void)read_arg16(sc, A, &pc);
-                if (op == 0xA1u && sfx > 0) queue_sfx(w, sfx);
+                if (op == 0xA1u && sfx > 0) queue_sfx(w, T, sfx);
                 break;
             }
             case 0xA2u: {
@@ -1096,13 +1107,13 @@ static void step_actor_fiber(bt_ai_world *w, int aidx, int fidx) {
             case 0xB6u: wr_actor_field(T, 0x1D2u, 0); break;
             case 0xABu: {
                 int32_t sfx = read_arg16(sc, A, &pc);
-                if ((T->flags & 0x80u) == 0u) queue_sfx(w, sfx);
+                if ((T->flags & 0x80u) == 0u) queue_sfx(w, T, sfx);
                 break;
             }
             case 0xAFu: {
                 int32_t sfx = read_arg16(sc, A, &pc);
                 (void)read_arg16(sc, A, &pc);
-                queue_sfx(w, sfx);
+                queue_sfx(w, T, sfx);
                 break;
             }
             case 0xB4u:

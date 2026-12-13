@@ -184,7 +184,9 @@ typedef struct {
     float px, py, pz;
     float spawn_x, spawn_y, spawn_z;
     float vx, vy, vz;
+    float last_ground_y;
     float facing_yaw;
+    int facing_dir; /* 0=BACK (+Z), 1=FRONT (-Z), 2=SIDE (+X/-X with flip_x) */
     float cam_yaw;
     float cam_x, cam_y, cam_z;
     int cam_init;
@@ -206,6 +208,8 @@ typedef struct {
     uint8_t stage_spawn_valid[BT_LEVEL_COUNT];
     bt_spit spits[BT_MAX_SPITS];
     uint32_t anim_tick;
+    uint32_t sfx_last_frame[BT_SNDD_MAX_CLIPS];
+    uint32_t last_ai_sfx_frame;
     int paused;
     int pause_cursor;
     char pause_code_buf[16];
