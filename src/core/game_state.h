@@ -60,6 +60,14 @@ typedef void (*bt_audio_cb)(const bt_audio_cmd *cmd, void *user);
 #define BT_MAX_3DD_INSTS  256
 #define BT_MAX_PROPS      128
 #define BT_MAX_SPITS      8
+#define BT_MAX_VFX        16
+
+typedef struct {
+    float x, y, z;
+    uint32_t actor_id;
+    int timer;
+    int max_timer;
+} bt_vfx;
 
 typedef struct {
     float x, y, z;
@@ -77,6 +85,7 @@ typedef struct {
     int hp;
     int alive;
     int is_boss;
+    int grounded;
     int vm_idx;
 } bt_enemy;
 
@@ -214,6 +223,7 @@ typedef struct {
     int16_t stage_spawns[BT_LEVEL_COUNT][3];
     uint8_t stage_spawn_valid[BT_LEVEL_COUNT];
     bt_spit spits[BT_MAX_SPITS];
+    bt_vfx  vfx[BT_MAX_VFX];
     uint32_t anim_tick;
     uint32_t sfx_last_frame[BT_SNDD_MAX_CLIPS];
     uint32_t last_ai_sfx_frame;

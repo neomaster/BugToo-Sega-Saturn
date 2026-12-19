@@ -36,7 +36,8 @@ bt_ai_role bt_aiai_classify_name(const char *script_name, const char *actor_name
         return BT_AI_CRYSTAL;
     if (ci_contains(a, "COIN") || ci_contains(b, "COIN"))
         return BT_AI_COIN;
-    if (ci_contains(a, "HEART") || ci_contains(b, "HEART"))
+    if (ci_contains(a, "HEART") || ci_contains(b, "HEART") ||
+        ci_contains(a, "LIFEICON") || ci_contains(b, "LIFEICON"))
         return BT_AI_HEART;
     if (ci_contains(a, "BJ.OUT") || ci_contains(b, "BUGJ"))
         return BT_AI_BUGJUICE;
@@ -56,7 +57,9 @@ bt_ai_role bt_aiai_classify_name(const char *script_name, const char *actor_name
         ci_contains(a, "DEATH") || ci_contains(a, "SHADOW") || ci_contains(a, "PLAYER") ||
         ci_contains(a, "POOF") || ci_contains(a, "SPARKLE") || ci_contains(a, "CLAP") ||
         ci_contains(a, "SPIT") || ci_contains(a, "EXP") || ci_contains(a, "MDUST") ||
-        ci_contains(a, "CNUMB") || ci_contains(a, "CAMERA") || ci_contains(a, "NULL"))
+        ci_contains(a, "CNUMB") || ci_contains(a, "CAMERA") || ci_contains(b, "CAMERA") ||
+        ci_contains(a, "CAMRA") || ci_contains(a, "INVI") || ci_contains(a, "INVS") ||
+        ci_contains(a, "DEMO") || ci_contains(a, "CONTINUE") || ci_contains(a, "NULL"))
         return BT_AI_UI;
     return BT_AI_ENEMY;
 }

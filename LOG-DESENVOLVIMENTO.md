@@ -340,3 +340,25 @@
   - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
   - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
   - **REA PE-imports v16** (`docs/rea-bugtoo-pe-imports-v16.json`): `ev_563d71cfe0f10b51de1adef6c3c98e94246b25f11e52f4887d66d52c10a028b1` (`4` DLLs nativas Windows, `130` imports — `waveOutSetVolume` removido, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`).
+
+---
+
+## §23 — Sprint 14: HUD Saturn Nativo (`health.spr` + `cnumbers.spr`), VFX Reais (`spit.spr`/`poof.spr`/`sparkle2.spr`), Eliminação de 113 Inimigos Fantasma & Patrulha Terrestre
+
+- **Eliminação de Inimigos Fantasma & Coletáveis Específicos por Herói (`src/core/aiai.c`, `src/core/game_state.c/.h`)**:
+  - Auditoria nas 6 fases de abertura revelou **113 atores não visuais** classificados erroneamente como `BT_AI_ENEMY` (causando dano invisível ao jogador): câmeras (`DESCAMRA`/`SPCCAMRA`/`KRNCAMRA`), volumes invisíveis (`GRAVINVI`/`INVISAP1`/`SPCINVI1`/`K1INVSAP`/`P1INVSAP`) e pickups 1UP (`LIFEICON` `aid=32`).
+  - Reclassificados em `bt_aiai_classify_name()` (`CAMRA`/`CAMERA` em filename+actor_name, `INVI`/`INVS`, `DEMO`, `CONTINUE` → `BT_AI_UI`; `LIFEICON` → `BT_AI_HEART` dando `+1 vida` e `+1000` pts) e bloqueado o spawn de inimigos sem sprite nem `.3DD` fora de chefes (**0 inimigos fantasma** nos 6 hubs e 6 mundos).
+  - `bt_game_find_actor_sprite()` passou a consultar `g->hero_packs[0..active_hero_pack_count-1]` (exceto `aid=1`), habilitando sprites reais específicos de cada herói: `crystal.spr`/`bone.spr`/`mrrbal2.spr` (`aid=30`), `crysexp.spr`/`boneexp.spr`/`mrrblexp.spr` (`aid=31`), `lifeicon.spr`/`lifemag.spr`/`lifesup.spr` (`aid=32`) e `banshee.spr`/`bnshmggt.spr`/`bnshsupr.spr` (`aid=60`).
+- **HUD 100% Saturn & Partículas/Projéteis Reais (`src/core/game_state.c/.h`)**:
+  - **HUD inferior-esquerdo**: frasco de vidro real `health.spr` (`aid=179`, frame 0) com enchimento dinâmico verde (e vermelho em HP crítico) de Bug Juice + dígitos 3D azuis reais `cnumbers.spr` (`aid=321`) para vidas (com indicador `P1`/`P2` em modo 2 Jogadores).
+  - **HUD inferior-direito**: sprite giratório real do coletável do herói (`crystal`/`bone`/`mrrbal2`) + dígitos 3D azuis `cnumbers.spr` para coletáveis e pontuação (`draw_cnumbers()`), eliminando o texto ASCII pequeno do HUD.
+  - **Projéteis, Sombra & VFX**: substituído quadrado verde de cuspe por `spit.spr` (`aid=95`), removida a barra amarela de debug de ataque, aplicada sombra oval semitransparente estilo VDP1 sob o herói e adicionado pool `bt_vfx[16]` exibindo `poof.spr` (`256`), `sparkle2.spr` (`294`), `crysexp.spr` (`31`) e `heartexp.spr` (`39`) em impactos e coletas.
+- **Spawn sem Deriva Ociosa & Patrulha Terrestre de Inimigos (`src/core/game_state.c`)**:
+  - Ajuste do *grid-settle* de 64u para atuar somente no eixo efetivamente caminhado (`grid_dir_x`/`grid_dir_z != 0`), eliminando o deslize ocioso `+Z` e giro para trás no spawn de `DESERT1 (2272,256,128)`, `WATER1` e `PSYCH1`.
+  - Inimigos terrestres (`E->grounded`) agora respeitam paredes (`bt_bmap_wall_blocked`), invertem direção em beiradas sem piso e acompanham rampas suavemente.
+- **Verificação Pós-Edição Final (build limpo `--clean-first`)**:
+  - Build MSVC x64 Release `/MT /W4 /WX` (`--clean-first`): **53/53** alvos, **0** warnings (`build-static/bugtoo.exe`: `396.800` B, SHA-256 `C63759FB1F45EB7330D78925341DAEA35C6390B18522BFBC385DB7309839532E`).
+  - **CTest**: **15/15** aprovados (`3.93 sec`), incluindo verificação de zero inimigos fantasma, zero deriva ociosa em `DESERT1` e resolução de sprites HUD/VFX/`hero_packs[]` em `test_game_state`.
+  - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
+  - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
+  - **REA PE-imports v17** (`docs/rea-bugtoo-pe-imports-v17.json`): `ev_16f95f870f23fa0e608988f042acc59f3799fe7b31002eaf5ac746b0f48346f9` (`4` DLLs nativas Windows, `130` imports, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`, zero drift de imports vs v16).

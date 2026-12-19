@@ -948,6 +948,32 @@ int main(void) {
     g->player_count = 1;
     g->active_player = 0;
 
+    /* Verify zero ghost enemies (cameras/triggers/1UPs excluded), real HUD/VFX/hero sprites, and zero DESERT1 idle drift */
+    if (bt_game_load_level(g, 1) != 0) return 1;
+    g->mode = BT_MODE_PLAYING;
+    g->autoplay = 0;
+    float d1_init_x = g->px, d1_init_z = g->pz;
+    for (int f = 0; f < 10; ++f) bt_game_step(g, 0u);
+    if (fabsf(g->px - d1_init_x) > 0.5f || fabsf(g->pz - d1_init_z) > 0.5f || g->facing_dir != 2) {
+        fprintf(stderr, "DESERT1 idle spawn drift/facing mismatch: (%.1f,%.1f)->(%.1f,%.1f) dir=%d\n",
+                d1_init_x, d1_init_z, g->px, g->pz, g->facing_dir);
+        return 1;
+    }
+    for (int ei = 0; ei < g->enemy_count; ++ei) {
+        uint32_t aid = g->enemies[ei].actor_id;
+        if (!bt_game_find_actor_sprite(g, aid) && !bt_game_find_3dd_model(g, aid, NULL)) {
+            fprintf(stderr, "DESERT1 spawned invisible ghost enemy aid=%u\n", aid);
+            return 1;
+        }
+    }
+    if (!bt_game_find_actor_sprite(g, 179u) || !bt_game_find_actor_sprite(g, 321u) ||
+        !bt_game_find_actor_sprite(g, 95u) || !bt_game_find_actor_sprite(g, 79u) ||
+        !bt_game_find_actor_sprite(g, 30u) || !bt_game_find_actor_sprite(g, 32u)) {
+        fprintf(stderr, "DESERT1 missing expected HUD/VFX/hero-pack sprites\n");
+        return 1;
+    }
+    bt_game_render(g);
+
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {
         fprintf(stderr, "Audio spy missing expected events: cdda=%d sfx=%d avi=%d stop=%d\n",
