@@ -968,11 +968,78 @@ int main(void) {
     }
     if (!bt_game_find_actor_sprite(g, 179u) || !bt_game_find_actor_sprite(g, 321u) ||
         !bt_game_find_actor_sprite(g, 95u) || !bt_game_find_actor_sprite(g, 79u) ||
-        !bt_game_find_actor_sprite(g, 30u) || !bt_game_find_actor_sprite(g, 32u)) {
+        !bt_game_find_actor_sprite(g, 30u) || !bt_game_find_actor_sprite(g, 32u) ||
+        !bt_game_find_actor_sprite(g, 174u)) {
         fprintf(stderr, "DESERT1 missing expected HUD/VFX/hero-pack sprites\n");
         return 1;
     }
+    /* Coin collection must spawn active VFX (sparkle/crysexp + rising points.spr) */
+    if (g->coin_count > 0) {
+        g->coins[0].collected = 0;
+        g->px = g->coins[0].x;
+        g->py = g->coins[0].y - 18.0f;
+        g->pz = g->coins[0].z;
+        g->on_ground = 1;
+        bt_game_step(g, 0u);
+        int active_vfx = 0;
+        for (int vi = 0; vi < BT_MAX_VFX; ++vi) {
+            if (g->vfx[vi].timer > 0) active_vfx++;
+        }
+        if (active_vfx == 0) {
+            fprintf(stderr, "Coin pickup did not spawn any VFX\n");
+            return 1;
+        }
+    }
     bt_game_render(g);
+
+    /* Verify all 6 bosses have zero ghost enemies and hurt_timer i-frames work */
+    for (int bi = 0; bi < 6; ++bi) {
+        int blid = k_boss_ids[bi];
+        if (bt_game_load_level(g, blid) != 0 || g->enemy_count <= 0) {
+            fprintf(stderr, "Boss %d failed load or empty enemy_count=%d\n", blid, g->enemy_count);
+            return 1;
+        }
+        for (int ei = 0; ei < g->enemy_count; ++ei) {
+            uint32_t aid = g->enemies[ei].actor_id;
+            if (!bt_game_find_actor_sprite(g, aid) && !bt_game_find_3dd_model(g, aid, NULL)) {
+                fprintf(stderr, "Boss %d spawned invisible ghost enemy aid=%u\n", blid, aid);
+                return 1;
+            }
+        }
+        if (bi == 0) {
+            /* Test hurt_timer i-frames on DSUBOSS (5) */
+            g->mode = BT_MODE_PLAYING;
+            g->autoplay = 0;
+            g->fly_cheat = 1;
+            g->enemies[0].hp = 5;
+            g->enemies[0].hurt_timer = 0;
+            g->px = g->enemies[0].x;
+            g->py = g->enemies[0].y + 12.0f;
+            g->pz = g->enemies[0].z;
+            g->on_ground = 0;
+            g->vy = -1.0f;
+            g->attack_timer = 10;
+            bt_game_step(g, 0u);
+            if (g->enemies[0].hp != 4 || g->enemies[0].hurt_timer <= 0) {
+                fprintf(stderr, "Boss hurt_timer not armed after first hit (hp=%d ht=%d)\n",
+                        g->enemies[0].hp, g->enemies[0].hurt_timer);
+                return 1;
+            }
+            g->px = g->enemies[0].x;
+            g->py = g->enemies[0].y + 12.0f;
+            g->pz = g->enemies[0].z;
+            g->on_ground = 0;
+            g->vy = -1.0f;
+            g->attack_timer = 10;
+            bt_game_step(g, 0u);
+            if (g->enemies[0].hp != 4) {
+                fprintf(stderr, "Boss hurt_timer failed to block immediate second hit (hp=%d)\n",
+                        g->enemies[0].hp);
+                return 1;
+            }
+            g->fly_cheat = 0;
+        }
+    }
 
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {

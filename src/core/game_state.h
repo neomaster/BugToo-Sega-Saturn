@@ -64,7 +64,9 @@ typedef void (*bt_audio_cb)(const bt_audio_cmd *cmd, void *user);
 
 typedef struct {
     float x, y, z;
+    float vy;
     uint32_t actor_id;
+    uint32_t seq_idx;
     int timer;
     int max_timer;
 } bt_vfx;
@@ -86,6 +88,7 @@ typedef struct {
     int alive;
     int is_boss;
     int grounded;
+    int hurt_timer;
     int vm_idx;
 } bt_enemy;
 

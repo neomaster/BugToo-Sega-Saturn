@@ -362,3 +362,23 @@
   - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
   - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
   - **REA PE-imports v17** (`docs/rea-bugtoo-pe-imports-v17.json`): `ev_16f95f870f23fa0e608988f042acc59f3799fe7b31002eaf5ac746b0f48346f9` (`4` DLLs nativas Windows, `130` imports, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`, zero drift de imports vs v16).
+
+---
+
+## §24 — Sprint 15: Auditoria 6/6 Chefes & 60/60 Fases, `hurt_timer` em Chefes, `points.spr` Ascendente & Menus 3D `bugtext.spr`
+
+- **Auditoria Completa de 60 Fases Jogáveis & 6 Chefes (`src/core/game_state.c/.h`, `tests/test_game_state.c`)**:
+  - Varredura de todas as 60 fases jogáveis (`BT_KIND_WORLD_SEL`/`STAGE`/`BOSS`/`BONUS`) confirmou **0 estágios sem som** (`snd0=0`, `58..60` clips em cada fase) e isolou **8 inimigos fantasma remanescentes em `SPACEBOS.BFF`** (`lids 7 e 52`, `en=10 miss=8`).
+  - Removida a exceção `!is_boss` ao filtrar atores sem sprite nem `.3DD` em `populate_stage_entities()`, zerando inimigos fantasma em **60/60** fases jogáveis (`ghost_stages=0`), com inicialização explícita de `grounded=1` e `hurt_timer=0` no fallback de chefes.
+  - Adicionado `hurt_timer` (`20` frames) com piscar visual em inimigos/chefes para impedir abate instantâneo em múltiplos frames consecutivos, barra de HP emoldurada para chefes e `sync_active_player_save(g)` em `complete_current_stage()` para consistência de placar/coletáveis no modo 2P.
+- **Popups de Pontuação `points.spr` & Polimento de Menus Saturn (`src/core/game_state.c/.h`)**:
+  - Adicionados `vy` e `seq_idx` em `bt_vfx` + `spawn_vfx_ex()`: coletas (`100`/`250`/`1000`) e abates (`250`/`2500`) disparam `points.spr` (`aid=174`) ascendente usando sequências reais `.SEQ`.
+  - Cabeçalhos de `WORLD SELECT`, `OPTIONS`, `STAGE CLEAR!` e `CONTINUE?` atualizados para `draw_bugtext_centered()` (com fallback automático quando `bugtext.spr` não está carregado) e dígito regressivo de `CONTINUE?` via `draw_cnumbers()`.
+- **Verificação Pós-Edição Final (build limpo `--clean-first`)**:
+  - Build MSVC x64 Release `/MT /W4 /WX` (`--clean-first`): **53/53** alvos, **0** warnings (`build-static/bugtoo.exe`: `398.848` B, SHA-256 `58EC6767C60A9AC2350B6347F53F08FA340F086EE0767B50CF0BF943EDD94572`).
+  - **CTest**: **15/15** aprovados (`2.81 sec`), cobrindo zero inimigos fantasma nos 6/6 chefes, `hurt_timer` em `DSUBOSS` e spawn de VFX na coleta em `DESERT1`.
+  - **`btverify`**: **97/97** (`70/70` BFF, `10/10` AVI, `11/11` faixas de áudio).
+  - **`bugtoo --check`**: `frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
+  - **Auditoria visual pós-fix (`bosses_sheet_v7_after.png`)**: `6/6` arenas de chefes limpas, **0** barras flutuantes fantasma em `SPACEBOS` (`en=10 → 2`, `miss=0`).
+  - **Nota de auditoria**: em `audit_sprint15`, `GARDEN1 (3)` reportou `gnd=0` (`pos=(9696,192,1696)`) junto com `FALLING2 (33)` e `BONUS1..6 (62..67)` (fases de queda livre/bônus); `GARDEN1` mantida para investigação dedicada caso necessário.
+  - **REA PE-imports v18** (`docs/rea-bugtoo-pe-imports-v18.json`): `ev_4e192f70cb6beb50c4f55ace855a3318497e98268d045154ecb6e49379837621` (`4` DLLs nativas Windows, `130` imports, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`, zero drift vs v17).

@@ -58,7 +58,9 @@ const bt_sprite_pack *bt_game_find_actor_sprite(const bt_game *g, uint32_t actor
     return NULL;
 }
 
-static void spawn_vfx(bt_game *g, float x, float y, float z, uint32_t actor_id, int duration) {
+static void spawn_vfx_ex(bt_game *g, float x, float y, float z,
+                         uint32_t actor_id, uint32_t seq_idx,
+                         int duration, float vy) {
     if (!g || duration <= 0) return;
     int slot = 0;
     for (int i = 0; i < BT_MAX_VFX; ++i) {
@@ -68,9 +70,15 @@ static void spawn_vfx(bt_game *g, float x, float y, float z, uint32_t actor_id, 
     g->vfx[slot].x = x;
     g->vfx[slot].y = y;
     g->vfx[slot].z = z;
+    g->vfx[slot].vy = vy;
     g->vfx[slot].actor_id = actor_id;
+    g->vfx[slot].seq_idx = seq_idx;
     g->vfx[slot].timer = duration;
     g->vfx[slot].max_timer = duration;
+}
+
+static void spawn_vfx(bt_game *g, float x, float y, float z, uint32_t actor_id, int duration) {
+    spawn_vfx_ex(g, x, y, z, actor_id, 0u, duration, 0.0f);
 }
 
 const bt_model_3dd *bt_game_find_3dd_model(const bt_game *g, uint32_t actor_id, int *out_idx) {
@@ -377,8 +385,8 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                     has_explicit_goal = 1;
                 }
             } else if (role == BT_AI_ENEMY) {
-                /* Skip non-visual trigger/spawner actors that have no sprite and no .3DD model */
-                if (!is_boss && !bt_game_find_actor_sprite(g, S->actor_id) &&
+                /* Skip non-visual trigger/spawner actors that have no sprite and no .3DD model (incl. bosses) */
+                if (!bt_game_find_actor_sprite(g, S->actor_id) &&
                     !bt_game_find_3dd_model(g, S->actor_id, NULL)) {
                     continue;
                 }
@@ -394,6 +402,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                     E->hp = is_boss ? 5 : 1;
                     E->alive = 1;
                     E->is_boss = is_boss;
+                    E->hurt_timer = 0;
                     int ef_ok = 0;
                     float ef_y = query_world_floor_y(g, E->x, E->z, E->y + 24.0f, &ef_ok);
                     if (ef_ok && fabsf(ef_y - E->y) <= 28.0f) {
@@ -475,6 +484,8 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
         E->z = E->home_z = g->goal_z;
         E->actor_id = (g->actr_count > 0) ? g->actr_bank[0].actor_id : 0u;
         E->vx = 1.8f; E->vz = 0.0f; E->hp = 5; E->alive = 1; E->is_boss = 1;
+        E->grounded = 1;
+        E->hurt_timer = 0;
     }
 
     /* If hero spawned far from all collectibles/enemies without a table spawn, snap to earliest coin/enemy on valid floor */
@@ -821,10 +832,13 @@ void bt_game_shutdown(bt_game *g) {
     free_avi_assets(g);
 }
 
+static void sync_active_player_save(bt_game *g);
+
 static void complete_current_stage(bt_game *g) {
     const bt_level_entry *cur_lev = bt_level_get(g->current_level_id);
     g->stages_cleared++;
     g->save.score += 1000u + (uint32_t)g->coins_collected * 100u + (uint32_t)g->enemies_defeated * 250u;
+    sync_active_player_save(g);
 
     int camp_cnt = 0;
     const int *camp = bt_campaign_full_order(&camp_cnt);
@@ -1552,8 +1566,13 @@ static void step_playing(bt_game *g) {
     }
 
     for (int vi = 0; vi < BT_MAX_VFX; ++vi) {
-        if (g->vfx[vi].timer > 0) g->vfx[vi].timer--;
+        if (g->vfx[vi].timer > 0) {
+            g->vfx[vi].timer--;
+            g->vfx[vi].y += g->vfx[vi].vy;
+        }
     }
+
+    int has_points_spr = (bt_game_find_actor_sprite(g, 174u) != NULL);
 
     for (int i = 0; i < g->coin_count; ++i) {
         if (g->coins[i].collected) continue;
@@ -1567,6 +1586,9 @@ static void step_playing(bt_game *g) {
                 g->save.lives++;
                 g->save.score += 1000u;
                 spawn_vfx(g, g->coins[i].x, g->coins[i].y, g->coins[i].z, 294u, 18);
+                if (has_points_spr) {
+                    spawn_vfx_ex(g, g->coins[i].x, g->coins[i].y + 18.0f, g->coins[i].z, 174u, 2u, 30, 0.75f);
+                }
                 play_sfx(g, 2);
             } else {
                 g->coins_collected++;
@@ -1582,6 +1604,10 @@ static void step_playing(bt_game *g) {
                 if (g->coins[i].actor_id == 30u && bt_game_find_actor_sprite(g, 31u)) vfx_id = 31u; /* crysexp/boneexp/mrrblexp */
                 else if (g->coins[i].role == BT_AI_HEART && bt_game_find_actor_sprite(g, 39u)) vfx_id = 39u; /* heartexp */
                 spawn_vfx(g, g->coins[i].x, g->coins[i].y, g->coins[i].z, vfx_id, 18);
+                if (has_points_spr) {
+                    uint32_t pseq = (g->coins[i].role == BT_AI_HEART) ? 1u : 0u;
+                    spawn_vfx_ex(g, g->coins[i].x, g->coins[i].y + 16.0f, g->coins[i].z, 174u, pseq, 30, 0.75f);
+                }
                 g->save.score += (g->coins[i].role == BT_AI_HEART) ? 250u : 100u;
                 play_sfx(g, 3);
             }
@@ -1618,14 +1644,20 @@ static void step_playing(bt_game *g) {
             float sdz = fabsf(spit->z - E->z);
             float sdy = fabsf(spit->y - (E->y + 20.0f));
             if (sdx < 28.0f && sdz < 28.0f && sdy < 36.0f) {
-                E->hp--;
                 spit->active = 0;
+                if (E->hurt_timer > 0) break;
+                E->hp--;
                 spawn_vfx(g, E->x, E->y + 20.0f, E->z, 256u, 18); /* poof.spr */
                 play_sfx(g, 4);
                 if (E->hp <= 0) {
                     E->alive = 0;
                     g->enemies_defeated++;
                     g->save.score += E->is_boss ? 2500u : 250u;
+                    if (has_points_spr) {
+                        spawn_vfx_ex(g, E->x, E->y + 30.0f, E->z, 174u, E->is_boss ? 4u : 1u, 34, 0.8f);
+                    }
+                } else {
+                    E->hurt_timer = 20;
                 }
                 break;
             }
@@ -1636,6 +1668,7 @@ static void step_playing(bt_game *g) {
     for (int i = 0; i < g->enemy_count; ++i) {
         bt_enemy *E = &g->enemies[i];
         if (!E->alive) continue;
+        if (E->hurt_timer > 0) E->hurt_timer--;
         if (E->is_boss) boss_alive = 1;
         float step_x = E->vx;
         float step_z = E->vz;
@@ -1697,15 +1730,22 @@ static void step_playing(bt_game *g) {
             dz < h_rad_z + ez_rad + attack_reach_bonus &&
             dy < (h_tall + ey_tall) * 0.5f) {
             if (g->vy < -0.5f || g->attack_timer > 0) {
-                E->hp--;
                 g->vy = 4.5f;
                 g->jump_from_c = 0;
-                spawn_vfx(g, E->x, E->y + 20.0f, E->z, 256u, 18); /* poof.spr */
-                play_sfx(g, 4);
-                if (E->hp <= 0) {
-                    E->alive = 0;
-                    g->enemies_defeated++;
-                    g->save.score += E->is_boss ? 2500u : 250u;
+                if (E->hurt_timer == 0) {
+                    E->hp--;
+                    spawn_vfx(g, E->x, E->y + 20.0f, E->z, 256u, 18); /* poof.spr */
+                    play_sfx(g, 4);
+                    if (E->hp <= 0) {
+                        E->alive = 0;
+                        g->enemies_defeated++;
+                        g->save.score += E->is_boss ? 2500u : 250u;
+                        if (has_points_spr) {
+                            spawn_vfx_ex(g, E->x, E->y + 30.0f, E->z, 174u, E->is_boss ? 4u : 1u, 34, 0.8f);
+                        }
+                    } else {
+                        E->hurt_timer = 20;
+                    }
                 }
             } else if (g->invuln_timer == 0) {
                 if (damage_hero(g)) return;
@@ -2357,7 +2397,7 @@ void bt_game_render(bt_game *g) {
 
     if (g->mode == BT_MODE_WORLDSEL) {
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 22, 22, 276, 196, 8, 12, 26, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 64, 30, "WORLD & STAGE SELECT", 255, 220, 70);
+        draw_bugtext_centered(g, 160, 42, "WORLD SELECT", 0.36f, 0);
         for (int w = 0; w < BT_WORLD_COUNT; ++w) {
             const bt_world_def *wd = bt_world_get(w);
             int y = 52 + w * 22;
@@ -2375,7 +2415,7 @@ void bt_game_render(bt_game *g) {
 
     if (g->mode == BT_MODE_OPTIONS) {
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 24, 252, 192, 8, 12, 26, 225);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 138, 30, "OPTIONS", 255, 220, 70);
+        draw_bugtext_centered(g, 160, 42, "OPTIONS", 0.40f, 0);
         char rows[9][48];
         snprintf(rows[0], sizeof(rows[0]), "MUSIC:        %s", g->music_on ? "ON" : "OFF");
         snprintf(rows[1], sizeof(rows[1]), "SFX:          %s", g->sfx_on ? "ON" : "OFF");
@@ -2431,7 +2471,7 @@ void bt_game_render(bt_game *g) {
             }
         }
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 34, 252, 132, 10, 14, 30, 175);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 86, 46, "STAGE CLEAR!", 110, 255, 130);
+        draw_bugtext_centered(g, 160, 56, "STAGE CLEAR!", 0.40f, 0);
         char buf[64];
         snprintf(buf, sizeof(buf), "COINS COLLECTED: %d / %d", g->coins_collected, g->coin_count);
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 74, buf, 255, 230, 90);
@@ -2463,10 +2503,11 @@ void bt_game_render(bt_game *g) {
         }
         int cd_num = 9 - (int)(g->mode_timer / 60u);
         if (cd_num < 0) cd_num = 0;
-        char cdbuf[32];
-        snprintf(cdbuf, sizeof(cdbuf), "CONTINUE?  %d", cd_num);
+        char cdbuf[16];
+        snprintf(cdbuf, sizeof(cdbuf), "%d", cd_num);
         bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 104, 224, 92, 8, 12, 26, 190);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 108, 114, cdbuf, 255, 225, 75);
+        draw_bugtext_centered(g, 148, 126, "CONTINUE?", 0.34f, 0);
+        draw_cnumbers(g, 224, 128, cdbuf, 0.85f);
         static const char *const k_cont[2] = { "YES - RETRY STAGE", "NO  - GAME OVER" };
         for (int ci = 0; ci < 2; ++ci) {
             int y = 138 + ci * 20;
@@ -2632,28 +2673,36 @@ void bt_game_render(bt_game *g) {
         if (bt_bmap_project(&cam, BT_FB_W, BT_FB_H, E->x, E->y, E->z, &sx, &sy, &depth) &&
             depth < 1200.0f) {
             float sc = (E->is_boss ? 260.0f : 190.0f) / depth;
-            const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
-            if (esp) {
-                uint32_t sq = 0u;
-                int eflip = (E->vx < 0.0f);
-                if (E->vm_idx >= 0 && E->vm_idx < g->ai_world.actor_count) {
-                    const bt_ai_actor *EA = &g->ai_world.actors[E->vm_idx];
-                    if (esp->seq_count > 0u) sq = (uint32_t)EA->seq_id % esp->seq_count;
-                    if (EA->vx != 0) eflip = (EA->vx < 0);
-                }
-                uint32_t fr = bt_sprite_seq_frame(esp, sq, g->total_frames + (uint32_t)i * 7u);
-                bt_sprite_blit_z(esp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
-                                 (int)sx, (int)sy, depth, sc, eflip);
-            } else {
-                int emidx = -1;
-                const bt_model_3dd *em = bt_game_find_3dd_model(g, E->actor_id, &emidx);
-                if (em) {
-                    bt_model_3dd_render_z(em, &g->bmap, &cam, E->x, E->y, E->z,
-                                          g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+            if (E->hurt_timer == 0 || (E->hurt_timer & 2) == 0) {
+                const bt_sprite_pack *esp = bt_game_find_actor_sprite(g, E->actor_id);
+                if (esp) {
+                    uint32_t sq = 0u;
+                    int eflip = (E->vx < 0.0f);
+                    if (E->vm_idx >= 0 && E->vm_idx < g->ai_world.actor_count) {
+                        const bt_ai_actor *EA = &g->ai_world.actors[E->vm_idx];
+                        if (esp->seq_count > 0u) sq = (uint32_t)EA->seq_id % esp->seq_count;
+                        if (EA->vx != 0) eflip = (EA->vx < 0);
+                    }
+                    uint32_t fr = bt_sprite_seq_frame(esp, sq, g->total_frames + (uint32_t)i * 7u);
+                    bt_sprite_blit_z(esp, fr, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
+                                     (int)sx, (int)sy, depth, sc, eflip);
+                } else {
+                    int emidx = -1;
+                    const bt_model_3dd *em = bt_game_find_3dd_model(g, E->actor_id, &emidx);
+                    if (em) {
+                        bt_model_3dd_render_z(em, &g->bmap, &cam, E->x, E->y, E->z,
+                                              g->fb, g->zbuf, BT_FB_W, BT_FB_H);
+                    }
                 }
             }
             if (E->is_boss) {
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 20, (int)sy - 48, E->hp * 8, 5, 255, 70, 70, 240);
+                int bw = E->hp * 8;
+                if (bw < 0) bw = 0;
+                if (bw > 40) bw = 40;
+                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 21, (int)sy - 49, 42, 7, 10, 12, 22, 210);
+                if (bw > 0) {
+                    bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, (int)sx - 20, (int)sy - 48, bw, 5, 255, 70, 70, 245);
+                }
             }
         }
     }
@@ -2718,7 +2767,12 @@ void bt_game_render(bt_game *g) {
             const bt_sprite_pack *vsp = bt_game_find_actor_sprite(g, g->vfx[vi].actor_id);
             if (vsp && vsp->valid && vsp->frame_count > 0u) {
                 int elapsed = g->vfx[vi].max_timer - g->vfx[vi].timer;
-                uint32_t vf = (uint32_t)((elapsed * (int)vsp->frame_count) / g->vfx[vi].max_timer);
+                uint32_t vf;
+                if (g->vfx[vi].actor_id == 174u && vsp->seq_count > 0u) {
+                    vf = bt_sprite_seq_frame(vsp, g->vfx[vi].seq_idx % vsp->seq_count, (uint32_t)elapsed);
+                } else {
+                    vf = (uint32_t)((elapsed * (int)vsp->frame_count) / g->vfx[vi].max_timer);
+                }
                 if (vf >= vsp->frame_count) vf = vsp->frame_count - 1u;
                 bt_sprite_blit_z(vsp, vf, g->fb, g->zbuf, BT_FB_W, BT_FB_H,
                                  (int)sx, (int)sy, depth - 8.0f, 200.0f / depth, 0);
