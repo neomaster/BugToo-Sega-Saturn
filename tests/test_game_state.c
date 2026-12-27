@@ -1041,6 +1041,107 @@ int main(void) {
         }
     }
 
+    /* === Stage spawn & frame-1 grounding audit (GARDEN1, BONUS1..6, HAUNTED1, DESERT1, all BMAP stages) === */
+    {
+        g->autoplay = 0;
+        g->fly_cheat = 0;
+
+        /* HAUNTED1 (lid 10) canonical spawn (32, 128, 288) */
+        if (bt_game_load_level(g, 10) != 0 ||
+            fabsf(g->px - 32.0f) > 0.5f || fabsf(g->py - 128.0f) > 0.5f || fabsf(g->pz - 288.0f) > 0.5f) {
+            fprintf(stderr, "HAUNTED1 spawn regression: (%.1f, %.1f, %.1f)\n", g->px, g->py, g->pz);
+            return 1;
+        }
+        /* DESERT1 (lid 1) canonical spawn (2272, 256, 128) */
+        if (bt_game_load_level(g, 1) != 0 ||
+            fabsf(g->px - 2272.0f) > 0.5f || fabsf(g->py - 256.0f) > 0.5f || fabsf(g->pz - 128.0f) > 0.5f) {
+            fprintf(stderr, "DESERT1 spawn regression: (%.1f, %.1f, %.1f)\n", g->px, g->py, g->pz);
+            return 1;
+        }
+        /* GARDEN1 (lid 3) canonical spawn (9696, 192, 1696) & passive sign.spr prop (no frame-1 damage/airborne) */
+        if (bt_game_load_level(g, 3) != 0 ||
+            fabsf(g->px - 9696.0f) > 0.5f || fabsf(g->py - 192.0f) > 0.5f || fabsf(g->pz - 1696.0f) > 0.5f) {
+            fprintf(stderr, "GARDEN1 spawn regression: (%.1f, %.1f, %.1f)\n", g->px, g->py, g->pz);
+            return 1;
+        }
+        g->mode = BT_MODE_PLAYING;
+        bt_game_step(g, 0u);
+        if (!g->on_ground || g->hp != 3 || fabsf(g->py - 192.0f) > 0.5f) {
+            fprintf(stderr, "GARDEN1 frame-1 grounding failed: gnd=%d hp=%d py=%.1f\n",
+                    g->on_ground, g->hp, g->py);
+            return 1;
+        }
+
+        /* BONUS1..BONUS6 (lids 62..67) must spawn in-bounds on a real BMAP floor and stay grounded on frame 1 */
+        for (int aud_blid = 62; aud_blid <= 67; ++aud_blid) {
+            if (bt_game_load_level(g, aud_blid) != 0 || !g->bmap.valid) {
+                fprintf(stderr, "BONUS level %d failed to load\n", aud_blid);
+                return 1;
+            }
+            float aud_bfy = 0.0f;
+            if (g->px < (float)g->bmap.min_x || g->px > (float)g->bmap.max_x ||
+                g->pz < (float)g->bmap.min_z || g->pz > (float)g->bmap.max_z ||
+                !bt_bmap_floor_y(&g->bmap, g->px, g->pz, g->py + 32.0f, &aud_bfy)) {
+                fprintf(stderr, "BONUS level %d out-of-bounds or missing floor at spawn (%.1f, %.1f, %.1f)\n",
+                        aud_blid, g->px, g->py, g->pz);
+                return 1;
+            }
+            g->mode = BT_MODE_PLAYING;
+            bt_game_step(g, 0u);
+            if (!g->on_ground || g->hp != 3) {
+                fprintf(stderr, "BONUS level %d frame-1 grounding failed: gnd=%d hp=%d pos=(%.1f,%.1f,%.1f)\n",
+                        aud_blid, g->on_ground, g->hp, g->px, g->py, g->pz);
+                return 1;
+            }
+        }
+
+        /* All playable BMAP stages/hubs: grounded on frame 1 (except free-fall FALLING2 lid 33) and navigable */
+        static const uint32_t k_nav_dirs[4] = { BT_PAD_RIGHT, BT_PAD_LEFT, BT_PAD_UP, BT_PAD_DOWN };
+        for (int aud_lid = 0; aud_lid < BT_LEVEL_COUNT; ++aud_lid) {
+            const bt_level_entry *aud_lev = bt_level_get(aud_lid);
+            if (!aud_lev || (aud_lev->kind != BT_KIND_STAGE && aud_lev->kind != BT_KIND_BOSS &&
+                             aud_lev->kind != BT_KIND_BONUS && aud_lev->kind != BT_KIND_WORLD_SEL)) {
+                continue;
+            }
+            if (bt_game_load_level(g, aud_lid) != 0) {
+                fprintf(stderr, "Stage %d (%s) failed load in grounding audit\n", aud_lid, aud_lev->bff_name);
+                return 1;
+            }
+            float aud_x0 = g->px, aud_z0 = g->pz;
+            g->mode = BT_MODE_PLAYING;
+            bt_game_step(g, 0u);
+            if (aud_lid == 33) {
+                if (g->on_ground) {
+                    fprintf(stderr, "FALLING2 (lid 33) unexpectedly grounded at spawn\n");
+                    return 1;
+                }
+            } else if (!g->on_ground || g->hp != 3) {
+                fprintf(stderr, "Stage %d (%s) not grounded on frame 1: gnd=%d hp=%d pos=(%.1f,%.1f,%.1f)\n",
+                        aud_lid, aud_lev->bff_name, g->on_ground, g->hp, g->px, g->py, g->pz);
+                return 1;
+            }
+
+            int aud_moved_ok = 0;
+            for (int aud_di = 0; aud_di < 4 && !aud_moved_ok; ++aud_di) {
+                if (aud_di > 0) {
+                    if (bt_game_load_level(g, aud_lid) != 0) return 1;
+                    aud_x0 = g->px;
+                    aud_z0 = g->pz;
+                    g->mode = BT_MODE_PLAYING;
+                }
+                for (int aud_f = 0; aud_f < 8; ++aud_f) bt_game_step(g, k_nav_dirs[aud_di]);
+                float aud_dx = g->px - aud_x0, aud_dz = g->pz - aud_z0;
+                if (aud_dx * aud_dx + aud_dz * aud_dz > 64.0f) aud_moved_ok = 1;
+            }
+            if (!aud_moved_ok) {
+                fprintf(stderr, "Stage %d (%s) not navigable from spawn (%.1f, %.1f)\n",
+                        aud_lid, aud_lev->bff_name, aud_x0, aud_z0);
+                return 1;
+            }
+        }
+    }
+    /* === End stage spawn & frame-1 grounding audit === */
+
     bt_game_shutdown(g);
     if (spy.cdda_calls <= 0 || spy.sfx_calls <= 0 || spy.avi_pcm16_calls < 10 || spy.stop_calls <= 0) {
         fprintf(stderr, "Audio spy missing expected events: cdda=%d sfx=%d avi=%d stop=%d\n",

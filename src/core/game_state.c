@@ -274,24 +274,51 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
     int used_table_spawn = 0;
     if (g->current_level_id >= 0 && g->current_level_id < BT_LEVEL_COUNT &&
         g->stage_spawn_valid[g->current_level_id]) {
-        g->px = (float)g->stage_spawns[g->current_level_id][0];
-        g->py = (float)g->stage_spawns[g->current_level_id][1];
-        g->pz = (float)g->stage_spawns[g->current_level_id][2];
-        used_table_spawn = 1;
-        if (g->bmap.valid) {
-            float fy_d = g->py;
-            if (bt_bmap_floor_y(&g->bmap, g->px, g->pz, g->py + 32.0f, &fy_d) &&
-                fabsf(fy_d - g->py) <= 48.0f) {
-                g->py = fy_d;
+        float tx = (float)g->stage_spawns[g->current_level_id][0];
+        float ty = (float)g->stage_spawns[g->current_level_id][1];
+        float tz = (float)g->stage_spawns[g->current_level_id][2];
+        if (!g->bmap.valid ||
+            (tx >= minx && tx <= maxx && tz >= minz && tz <= maxz)) {
+            g->px = tx;
+            g->py = ty;
+            g->pz = tz;
+            used_table_spawn = 1;
+            if (g->bmap.valid) {
+                float fy_d = g->py;
+                if (bt_bmap_floor_y(&g->bmap, g->px, g->pz, g->py + 32.0f, &fy_d) &&
+                    fabsf(fy_d - g->py) <= 48.0f) {
+                    g->py = fy_d;
+                }
             }
         }
-    } else if (g->bmap.valid && g->bmap.spawn_count > 0) {
-        /* Prefer the lowest-X open-surface spawn (near top playable floor, not buried underground or high .3DD) */
+    }
+    if (!used_table_spawn && g->bmap.valid && g->bmap.spawn_count > 0) {
+        /* Prefer the lowest-X open-surface spawn (or lowest-Z start warp gate on +Z Bonus tracks) */
+        int is_bonus = (lev && lev->kind == BT_KIND_BONUS);
         int found_ground = 0;
         float best_score = 1e9f;
         for (uint32_t i = 0; i < g->bmap.spawn_count; ++i) {
             const bt_apc_spawn *S = &g->bmap.spawns[i];
             if (S->x < minx || S->x > maxx || S->z < minz || S->z > maxz) continue;
+            if (is_bonus) {
+                float tx = floorf(S->x / 64.0f) * 64.0f + 32.0f;
+                float tz = floorf(S->z / 64.0f) * 64.0f + 32.0f;
+                float top_fy = 0.0f;
+                if (!bt_bmap_floor_y(&g->bmap, tx, tz, (float)g->bmap.max_y + 64.0f, &top_fy)) {
+                    tx = S->x;
+                    tz = S->z;
+                    if (!bt_bmap_floor_y(&g->bmap, tx, tz, (float)g->bmap.max_y + 64.0f, &top_fy)) continue;
+                }
+                float score = tz + ((S->flags == 0x64u) ? -10000.0f : 0.0f) + S->x * 0.01f;
+                if (!found_ground || score < best_score) {
+                    found_ground = 1;
+                    best_score = score;
+                    g->px = tx;
+                    g->py = top_fy;
+                    g->pz = tz;
+                }
+                continue;
+            }
             float fy_check = 0.0f;
             if (!bt_bmap_floor_y(&g->bmap, S->x, S->z, S->y + 128.0f, &fy_check)) continue;
             float top_fy = fy_check;
@@ -346,7 +373,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
             }
 
             bt_ai_role role = classify_apc_actor(g, S->actor_id);
-            if (S->actor_id == 84u || S->actor_id == 182u ||
+            if (S->actor_id == 84u || S->actor_id == 182u || S->actor_id == 434u ||
                 (S->actor_id >= 242u && S->actor_id <= 247u)) {
                 role = BT_AI_UI;
             }
@@ -366,7 +393,7 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
                 }
             } else if (role == BT_AI_SPRING || role == BT_AI_CHECKPOINT ||
                        role == BT_AI_SWITCH || role == BT_AI_GOAL || role == BT_AI_HAZARD ||
-                       (role == BT_AI_UI && (S->actor_id == 84u ||
+                       (role == BT_AI_UI && (S->actor_id == 84u || S->actor_id == 434u ||
                         (S->actor_id >= 242u && S->actor_id <= 247u)))) {
                 if (g->stage_prop_count < BT_MAX_PROPS) {
                     int pi = g->stage_prop_count;
@@ -433,7 +460,8 @@ static void populate_stage_entities(bt_game *g, const bt_level_entry *lev) {
             g->py = fy;
         } else if (g->bmap.valid) {
             snap_to_bmap_grid(g, &g->px, &g->py, &g->pz);
-            if (!query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor) || !has_floor) {
+            (void)query_world_floor_y(g, g->px, g->pz, g->py + 96.0f, &has_floor);
+            if (!has_floor) {
                 if (g->bmap.vert_count > 0) {
                     g->px = (float)g->bmap.verts[0].x;
                     g->py = (float)g->bmap.verts[0].y;
