@@ -72,6 +72,7 @@ foreach(t
     test_audio_mixer
     test_3dd_aiai
     test_game_state
+    test_ui_screens
 )
     add_executable(${t} tests/${t}.c)
     target_link_libraries(${t} PRIVATE btcore)

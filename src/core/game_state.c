@@ -2114,6 +2114,160 @@ static void fill_gradient(uint8_t *fb, uint8_t r0, uint8_t g0, uint8_t b0,
     }
 }
 
+static void draw_sprite_unclamped(const bt_sprite_pack *sp, uint32_t frame_idx,
+                                  uint8_t *fb_rgba, unsigned fb_w, unsigned fb_h,
+                                  int cx, int bottom_y, float scale, int flip_x, int dim) {
+    if (!sp || !sp->valid || !fb_rgba || frame_idx >= sp->frame_count) return;
+    const bt_spr_frame_info *fi = &sp->frames[frame_idx];
+    if (fi->w == 0 || fi->h == 0 || fi->w > 512 || fi->h > 512) return;
+    size_t cap = (size_t)fi->w * fi->h * 4u;
+    uint8_t *tmp = (uint8_t *)malloc(cap);
+    if (!tmp) return;
+    if (bt_sprite_decode_frame(sp, frame_idx, tmp, cap) != 0) {
+        free(tmp);
+        return;
+    }
+    if (scale < 0.2f) scale = 0.2f;
+    if (scale > 3.0f) scale = 3.0f;
+    int dw = (int)((float)fi->w * scale + 0.5f);
+    int dh = (int)((float)fi->h * scale + 0.5f);
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    int x0 = cx - (int)((float)(int16_t)fi->hotspot_x * scale);
+    int y0 = bottom_y - (int)((float)(int16_t)fi->hotspot_y * scale);
+    for (int dy = 0; dy < dh; ++dy) {
+        int py = y0 + dy;
+        if (py < 0 || py >= (int)fb_h) continue;
+        int sy = (dy * (int)fi->h) / dh;
+        for (int dx = 0; dx < dw; ++dx) {
+            int px = x0 + dx;
+            if (px < 0 || px >= (int)fb_w) continue;
+            int sx = (dx * (int)fi->w) / dw;
+            if (flip_x) sx = (int)fi->w - 1 - sx;
+            const uint8_t *src = tmp + ((size_t)sy * fi->w + (size_t)sx) * 4u;
+            if (src[3] == 0u) continue;
+            uint8_t *dst = fb_rgba + ((size_t)py * fb_w + (size_t)px) * 4u;
+            if (dim) {
+                dst[0] = (uint8_t)((src[0] * 150u) >> 8);
+                dst[1] = (uint8_t)((src[1] * 150u) >> 8);
+                dst[2] = (uint8_t)((src[2] * 150u) >> 8);
+            } else {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+            }
+            dst[3] = 255u;
+        }
+    }
+    free(tmp);
+}
+
+static const bt_sprite_pack *find_sprite_by_name(const bt_game *g, const char *sub) {
+    if (!g || !sub) return NULL;
+    for (int i = 0; i < g->actr_count; ++i) {
+        if (!g->actr_bank[i].valid) continue;
+        const char *nm = g->actr_bank[i].name;
+        for (int k = 0; nm[k]; ++k) {
+            int m = 0;
+            while (sub[m] && nm[k + m]) {
+                char c1 = nm[k + m];
+                char c2 = sub[m];
+                if (c1 >= 'A' && c1 <= 'Z') c1 = (char)(c1 + 32);
+                if (c2 >= 'A' && c2 <= 'Z') c2 = (char)(c2 + 32);
+                if (c1 != c2) break;
+                ++m;
+            }
+            if (!sub[m]) return &g->actr_bank[i];
+        }
+    }
+    return NULL;
+}
+
+static void draw_bevel_text_centered(uint8_t *fb, int cx, int baseline_y,
+                                     const char *text, int px_scale, int dim) {
+    if (!fb || !text || !text[0]) return;
+    if (px_scale < 1) px_scale = 1;
+    if (px_scale > 4) px_scale = 4;
+    int len = (int)strlen(text);
+    int char_h = 7 * px_scale;
+    int step_x = 6 * px_scale;
+    int total_w = len * step_x - px_scale;
+    int x0 = cx - total_w / 2;
+    int y0 = baseline_y - char_h;
+
+    /* Scratch 1x render into small row buffer to sample bt_font 5x7 glyphs cleanly without duplicating glyph tables */
+    enum { MAX_CHARS = 64 };
+    if (len > MAX_CHARS) len = MAX_CHARS;
+    int tmp_w = len * 6;
+    uint8_t tmp[MAX_CHARS * 6 * 7 * 4];
+    memset(tmp, 0, (size_t)tmp_w * 7u * 4u);
+    char clipped[MAX_CHARS + 1];
+    memcpy(clipped, text, (size_t)len);
+    clipped[len] = '\0';
+    bt_draw_text(tmp, (unsigned)tmp_w, 7u, 0, 0, clipped, 255, 255, 255);
+
+    /* Pass 1: thick dark 3D drop shadow (down-right extrusion) + black outline */
+    int ext = px_scale >= 3 ? 3 : 2;
+    for (int gy = 0; gy < 7; ++gy) {
+        for (int gx = 0; gx < tmp_w; ++gx) {
+            if (tmp[((size_t)gy * (size_t)tmp_w + (size_t)gx) * 4u + 3u] == 0u) continue;
+            int bx = x0 + gx * px_scale;
+            int by = y0 + gy * px_scale;
+            for (int oy = -1; oy <= px_scale + ext; ++oy) {
+                int py = by + oy;
+                if (py < 0 || py >= (int)BT_FB_H) continue;
+                for (int ox = -1; ox <= px_scale + ext; ++ox) {
+                    int px = bx + ox;
+                    if (px < 0 || px >= (int)BT_FB_W) continue;
+                    uint8_t *dst = fb + ((size_t)py * BT_FB_W + (size_t)px) * 4u;
+                    dst[0] = 4u; dst[1] = 12u; dst[2] = 14u; dst[3] = 255u;
+                }
+            }
+        }
+    }
+
+    /* Pass 2: Saturn bugtext-inspired 3D lime-gold vertical bevel + top-left specular highlight */
+    int total_py = 7 * px_scale;
+    for (int gy = 0; gy < 7; ++gy) {
+        int top_open = 0;
+        for (int gx = 0; gx < tmp_w; ++gx) {
+            if (tmp[((size_t)gy * (size_t)tmp_w + (size_t)gx) * 4u + 3u] == 0u) continue;
+            top_open = (gy == 0) || (tmp[((size_t)(gy - 1) * (size_t)tmp_w + (size_t)gx) * 4u + 3u] == 0u);
+            int left_open = (gx == 0) || (tmp[((size_t)gy * (size_t)tmp_w + (size_t)(gx - 1)) * 4u + 3u] == 0u);
+            int bx = x0 + gx * px_scale;
+            int by = y0 + gy * px_scale;
+            for (int oy = 0; oy < px_scale; ++oy) {
+                int py = by + oy;
+                if (py < 0 || py >= (int)BT_FB_H) continue;
+                int vpos = gy * px_scale + oy;
+                int r_i = 175 - (vpos * 135) / total_py;
+                int g_i = 238 - (vpos * 88) / total_py;
+                int b_i = 42  - (vpos * 30) / total_py;
+                for (int ox = 0; ox < px_scale; ++ox) {
+                    int px = bx + ox;
+                    if (px < 0 || px >= (int)BT_FB_W) continue;
+                    int cr = r_i, cg = g_i, cb = b_i;
+                    if ((top_open && oy == 0) || (left_open && ox == 0)) {
+                        cr += 58; cg += 22; cb += 44;
+                    } else if (oy == px_scale - 1 && ox == px_scale - 1) {
+                        cr -= 28; cg -= 26; cb -= 8;
+                    }
+                    if (cr < 0) cr = 0; else if (cr > 255) cr = 255;
+                    if (cg < 0) cg = 0; else if (cg > 255) cg = 255;
+                    if (cb < 0) cb = 0; else if (cb > 255) cb = 255;
+                    if (dim) {
+                        cr = (cr * 150) >> 8;
+                        cg = (cg * 165) >> 8;
+                        cb = (cb * 150) >> 8;
+                    }
+                    uint8_t *dst = fb + ((size_t)py * BT_FB_W + (size_t)px) * 4u;
+                    dst[0] = (uint8_t)cr; dst[1] = (uint8_t)cg; dst[2] = (uint8_t)cb; dst[3] = 255u;
+                }
+            }
+        }
+    }
+}
+
 static void draw_bugtext_centered(bt_game *g, int cx, int baseline_y,
                                   const char *text, float scale, int dim) {
     if (!g || !text || !text[0]) return;
@@ -2126,9 +2280,8 @@ static void draw_bugtext_centered(bt_game *g, int cx, int baseline_y,
         }
     }
     if (!sp) {
-        int len = (int)strlen(text);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, cx - (len * 6) / 2, baseline_y - 10,
-                            text, dim ? 185 : 255, dim ? 210 : 255, dim ? 175 : 100);
+        int px_sc = (scale >= 0.50f) ? 3 : ((scale >= 0.30f) ? 2 : 1);
+        draw_bevel_text_centered(g->fb, cx, baseline_y, text, px_sc, dim);
         return;
     }
 
@@ -2245,7 +2398,12 @@ static void draw_cnumbers(bt_game *g, int x, int baseline_y, const char *digits,
     if (!g || !digits || !digits[0]) return;
     const bt_sprite_pack *sp = bt_game_find_actor_sprite(g, 321u); /* cnumbers.spr */
     if (!sp || !sp->valid || sp->frame_count < 10u) {
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, baseline_y - 10, digits, 120, 210, 255);
+        sp = find_sprite_by_name(g, "cnumbers");
+    }
+    if (!sp || !sp->valid || sp->frame_count < 10u) {
+        int px_sc = (scale >= 0.70f) ? 2 : 1;
+        int approx_w = (int)strlen(digits) * 6 * px_sc;
+        draw_bevel_text_centered(g->fb, x + approx_w / 2, baseline_y, digits, px_sc, 0);
         return;
     }
     int cur_x = x;
@@ -2286,8 +2444,18 @@ static void render_stage_background(bt_game *g) {
             } else {
                 sx = (int)(g->px * 0.25f);
             }
-        } else if (g->mode != BT_MODE_TITLE && g->mode != BT_MODE_LEGALS) {
+        } else if (g->mode != BT_MODE_TITLE && g->mode != BT_MODE_LEGALS &&
+                   g->mode != BT_MODE_LEVSCORE && g->mode != BT_MODE_COMPLETE &&
+                   g->mode != BT_MODE_CONTINUE && g->mode != BT_MODE_GAMEOVER) {
             sx = (int)(g->total_frames / 3u);
+        }
+        if (g->mode == BT_MODE_CONTINUE && g->back.layer_count >= 2) {
+            /* CONTINUE.BFF layer[1] is the radial blue spotlight backdrop; layer[0] is promo splash art */
+            bt_back_set bg_only;
+            bg_only.layers[0] = g->back.layers[1];
+            bg_only.layer_count = 1;
+            bt_back_render(&bg_only, g->fb, BT_FB_W, BT_FB_H, 0, 0);
+            return;
         }
         bt_back_render(&g->back, g->fb, BT_FB_W, BT_FB_H, sx, sy);
     } else {
@@ -2488,90 +2656,129 @@ void bt_game_render(bt_game *g) {
     }
 
     if (g->mode == BT_MODE_LEVSCORE) {
+        /* Saturn LEVSCORE.BFF: radial blue VDP2 backdrop + bugtext.spr 3D green typography + bugship1.spr */
         if (g->hero_spr.valid) {
-            uint32_t hf = bt_sprite_seq_frame(&g->hero_spr, 0u, g->total_frames);
-            bt_sprite_blit(&g->hero_spr, hf, g->fb, BT_FB_W, BT_FB_H, 268, 166, 0.95f, 1);
+            uint32_t seq = (g->hero_spr.seq_count > 1u) ? 1u : 0u;
+            uint32_t hf = bt_sprite_seq_frame(&g->hero_spr, seq, g->mode_timer);
+            bt_sprite_blit(&g->hero_spr, hf, g->fb, BT_FB_W, BT_FB_H, 256, 214, 0.95f, 0);
         }
-        for (int ai = 0; ai < g->actr_count && ai < 2; ++ai) {
-            if (g->actr_bank[ai].valid) {
-                uint32_t af = bt_sprite_seq_frame(&g->actr_bank[ai], 0u, g->total_frames);
-                bt_sprite_blit(&g->actr_bank[ai], af, g->fb, BT_FB_W, BT_FB_H, 48 + ai * 44, 166, 0.95f, 0);
-            }
+        const bt_sprite_pack *pts_sp = bt_game_find_actor_sprite(g, 174u);
+        if (!pts_sp) pts_sp = find_sprite_by_name(g, "points");
+        if (pts_sp && pts_sp->valid) {
+            uint32_t pf = bt_sprite_seq_frame(pts_sp, (pts_sp->seq_count > 2u) ? 2u : 0u, g->mode_timer);
+            bt_sprite_blit(pts_sp, pf, g->fb, BT_FB_W, BT_FB_H, 60, 198, 0.95f, 0);
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 34, 34, 252, 132, 10, 14, 30, 175);
-        draw_bugtext_centered(g, 160, 56, "STAGE CLEAR!", 0.40f, 0);
+        draw_bugtext_centered(g, 160, 48, "STAGE CLEAR!", 0.52f, 0);
         char buf[64];
-        snprintf(buf, sizeof(buf), "COINS COLLECTED: %d / %d", g->coins_collected, g->coin_count);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 74, buf, 255, 230, 90);
-        snprintf(buf, sizeof(buf), "ENEMIES CLEARED: %d", g->enemies_defeated);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 92, buf, 220, 230, 255);
-        snprintf(buf, sizeof(buf), "TOTAL SCORE:     %u", g->save.score);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 110, buf, 140, 255, 220);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 52, 144, "PRESS START FOR NEXT STAGE", 255, 255, 180);
+        if (g->coin_count > 0) {
+            snprintf(buf, sizeof(buf), "COINS: %d/%d", g->coins_collected, g->coin_count);
+        } else {
+            snprintf(buf, sizeof(buf), "COINS: %d", g->coins_collected);
+        }
+        draw_bugtext_centered(g, 132, 88, buf, 0.34f, 0);
+        snprintf(buf, sizeof(buf), "ENEMIES: %d", g->enemies_defeated);
+        draw_bugtext_centered(g, 132, 118, buf, 0.34f, 0);
+        snprintf(buf, sizeof(buf), "SCORE: %u", g->save.score);
+        draw_bugtext_centered(g, 132, 150, buf, 0.36f, 0);
+        if ((g->total_frames % 40u) < 30u) {
+            draw_bugtext_centered(g, 122, 206, "PRESS START", 0.30f, 1);
+        }
         return;
     }
 
     if (g->mode == BT_MODE_COMPLETE) {
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 30, 62, 260, 110, 10, 16, 36, 225);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 78, "CONGRATULATIONS! BUG TOO! CLEAR!", 255, 230, 80);
+        /* Saturn-style radial dark-blue spotlight backdrop + 3D green-gold beveled typography */
+        for (unsigned py = 0; py < BT_FB_H; ++py) {
+            int dy = (int)py - (int)(BT_FB_H / 2u);
+            for (unsigned px = 0; px < BT_FB_W; ++px) {
+                int dx = (int)px - (int)(BT_FB_W / 2u);
+                int d2 = (dx * dx * 3) / 4 + dy * dy;
+                int glow = 205 - (d2 * 205) / 23500;
+                if (glow < 0) glow = 0;
+                uint8_t *p = g->fb + ((size_t)py * BT_FB_W + px) * 4u;
+                p[0] = (uint8_t)((glow * 6) / 205);
+                p[1] = (uint8_t)((glow * 18) / 205);
+                p[2] = (uint8_t)((glow * 205) / 205);
+                p[3] = 255u;
+            }
+        }
+        draw_bugtext_centered(g, 160, 56, "CONGRATULATIONS!", 0.52f, 0);
+        draw_bugtext_centered(g, 160, 88, "BUG TOO! CLEAR!", 0.42f, 0);
         char buf[64];
-        snprintf(buf, sizeof(buf), "FINAL SCORE: %u   COINS: %u", g->save.score, g->save.coins);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 104, buf, 140, 255, 190);
-        bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 54, 138, "PRESS START TO RETURN TO TITLE", 220, 230, 255);
+        snprintf(buf, sizeof(buf), "FINAL SCORE: %u", g->save.score);
+        draw_bugtext_centered(g, 160, 134, buf, 0.36f, 0);
+        snprintf(buf, sizeof(buf), "COINS: %u", g->save.coins);
+        draw_bugtext_centered(g, 160, 164, buf, 0.36f, 0);
+        if ((g->total_frames % 40u) < 30u) {
+            draw_bugtext_centered(g, 160, 212, "PRESS START", 0.34f, 1);
+        }
         return;
     }
 
     if (g->mode == BT_MODE_CONTINUE) {
-        for (int ai = 0; ai < g->actr_count && ai < 4; ++ai) {
-            if (g->actr_bank[ai].valid) {
-                uint32_t f = bt_sprite_seq_frame(&g->actr_bank[ai], 0u, g->total_frames);
-                bt_sprite_blit(&g->actr_bank[ai], f, g->fb, BT_FB_W, BT_FB_H,
-                               72 + ai * 58, 92, 0.90f, 0);
-            }
+        /* Saturn CONTINUE.BFF: radial blue VDP2 layer + producer.spr + yesno.spr + cnumbers.spr + continue.spr */
+        const bt_sprite_pack *prod_sp = find_sprite_by_name(g, "producer");
+        const bt_sprite_pack *yn_sp   = find_sprite_by_name(g, "yesno");
+        const bt_sprite_pack *clap_sp = bt_game_find_actor_sprite(g, 43u);
+        if (!clap_sp) clap_sp = find_sprite_by_name(g, "continue");
+
+        if (prod_sp && prod_sp->valid) {
+            uint32_t pf = bt_sprite_seq_frame(prod_sp, 0u, g->mode_timer);
+            draw_sprite_unclamped(prod_sp, pf, g->fb, BT_FB_W, BT_FB_H, 160, 174, 0.76f, 0, 0);
         }
+        if (clap_sp && clap_sp->valid) {
+            uint32_t cf = bt_sprite_seq_frame(clap_sp, 0u, g->mode_timer);
+            bt_sprite_blit(clap_sp, cf, g->fb, BT_FB_W, BT_FB_H, 44, 58, 0.95f, 0);
+        }
+
         int cd_num = 9 - (int)(g->mode_timer / 60u);
         if (cd_num < 0) cd_num = 0;
         char cdbuf[16];
         snprintf(cdbuf, sizeof(cdbuf), "%d", cd_num);
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 48, 104, 224, 92, 8, 12, 26, 190);
-        draw_bugtext_centered(g, 148, 126, "CONTINUE?", 0.34f, 0);
-        draw_cnumbers(g, 224, 128, cdbuf, 0.85f);
-        static const char *const k_cont[2] = { "YES - RETRY STAGE", "NO  - GAME OVER" };
-        for (int ci = 0; ci < 2; ++ci) {
-            int y = 138 + ci * 20;
-            int sel = (ci == g->continue_cursor);
-            if (sel) {
-                bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 60, y - 3, 200, 15, 38, 118, 215, 195);
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 66, y, ">", 255, 255, 80);
-            }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 78, y, k_cont[ci],
-                                sel ? 255 : 210, sel ? 255 : 220, sel ? 120 : 230);
+
+        if (yn_sp && yn_sp->valid && yn_sp->frame_count >= 3u) {
+            /* yesno.spr f[2]="CONTINUE?", f[0]="YES", f[1]="NO" */
+            draw_sprite_unclamped(yn_sp, 2u, g->fb, BT_FB_W, BT_FB_H, 146, 188, 1.0f, 0, 0);
+            int sel_yes = (g->continue_cursor == 0);
+            float sc_yes = sel_yes ? (0.88f + 0.04f * sinf((float)g->total_frames * 0.18f)) : 0.72f;
+            float sc_no  = !sel_yes ? (0.88f + 0.04f * sinf((float)g->total_frames * 0.18f)) : 0.72f;
+            draw_sprite_unclamped(yn_sp, 0u, g->fb, BT_FB_W, BT_FB_H, 106, 228, sc_yes, 0, !sel_yes);
+            draw_sprite_unclamped(yn_sp, 1u, g->fb, BT_FB_W, BT_FB_H, 214, 228, sc_no,  0, sel_yes);
+        } else {
+            draw_bugtext_centered(g, 146, 188, "CONTINUE?", 0.42f, 0);
+            draw_bugtext_centered(g, 106, 226, "YES", (g->continue_cursor == 0) ? 0.50f : 0.38f, g->continue_cursor != 0);
+            draw_bugtext_centered(g, 214, 226, "NO",  (g->continue_cursor == 1) ? 0.50f : 0.38f, g->continue_cursor != 1);
         }
+        draw_cnumbers(g, 232, 190, cdbuf, 1.15f);
         return;
     }
 
     if (g->mode == BT_MODE_GAMEOVER) {
-        fill_gradient(g->fb, 8, 8, 18, 0, 0, 0);
-        const bt_sprite_pack *bug_sp = NULL;
-        const bt_sprite_pack *end_sp = NULL;
+        /* Saturn GAMEOVER.BFF: pitch-black screen + full-width bugass.spr (320x174) + two-word theend.spr ("THE" + "END") */
+        fill_gradient(g->fb, 0, 0, 0, 0, 0, 0);
+        const bt_sprite_pack *bug_sp = find_sprite_by_name(g, "bugass");
+        const bt_sprite_pack *end_sp = find_sprite_by_name(g, "theend");
         for (int ai = 0; ai < g->actr_count; ++ai) {
             if (!g->actr_bank[ai].valid) continue;
-            if (strstr(g->actr_bank[ai].name, "theend") != NULL) end_sp = &g->actr_bank[ai];
-            else if (!bug_sp) bug_sp = &g->actr_bank[ai];
-            else if (!end_sp) end_sp = &g->actr_bank[ai];
+            if (!end_sp && strstr(g->actr_bank[ai].name, "theend") != NULL) end_sp = &g->actr_bank[ai];
+            else if (!bug_sp && &g->actr_bank[ai] != end_sp) bug_sp = &g->actr_bank[ai];
         }
-        if (end_sp) {
-            uint32_t f = bt_sprite_seq_frame(end_sp, 0u, g->total_frames);
-            bt_sprite_blit(end_sp, f, g->fb, BT_FB_W, BT_FB_H, 160, 82, 1.0f, 0);
+        if (bug_sp && bug_sp->valid) {
+            uint32_t bf = bt_sprite_seq_frame(bug_sp, 0u, g->mode_timer);
+            /* bugass.spr frames are 320x174 (>256 clamp in bt_sprite_blit_z), hotspot=(160,87) */
+            draw_sprite_unclamped(bug_sp, bf, g->fb, BT_FB_W, BT_FB_H, 160, 153, 1.0f, 0, 0);
+        }
+        if (end_sp && end_sp->valid) {
+            if (end_sp->frame_count >= 2u) {
+                /* f[0] = "THE" (128x48), f[1] = "END" (112x47) */
+                draw_sprite_unclamped(end_sp, 0u, g->fb, BT_FB_W, BT_FB_H, 92,  48, 0.92f, 0, 0);
+                draw_sprite_unclamped(end_sp, 1u, g->fb, BT_FB_W, BT_FB_H, 224, 48, 0.92f, 0, 0);
+            } else {
+                uint32_t ef = bt_sprite_seq_frame(end_sp, 0u, g->mode_timer);
+                draw_sprite_unclamped(end_sp, ef, g->fb, BT_FB_W, BT_FB_H, 160, 48, 1.0f, 0, 0);
+            }
         } else {
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 136, 76, "THE END", 255, 90, 90);
-        }
-        if (bug_sp) {
-            uint32_t f = bt_sprite_seq_frame(bug_sp, 0u, g->total_frames);
-            bt_sprite_blit(bug_sp, f, g->fb, BT_FB_W, BT_FB_H, 160, 168, 1.0f, 0);
-        }
-        if ((g->total_frames % 32u) < 24u) {
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 127, 218, "PRESS START", 220, 220, 235);
+            draw_bugtext_centered(g, 160, 48, "THE END", 0.56f, 0);
         }
         return;
     }
@@ -2870,27 +3077,22 @@ void bt_game_render(bt_game *g) {
         bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 114, 23, tb, 140, 255, 130);
     }
     if (g->paused) {
-        static const char *const k_pause_items[4] = {
-            "RESUME", "OPTIONS", "RESTART", "TITLE"
-        };
-        static const int k_pause_x[4] = { 16, 86, 158, 238 };
+        /* Saturn pause overlay (verified vs saturn_pause.png): clean slime "Pause" (pause.spr aid=149) centered
+         * over live 3D scene with no dark translucent bar; show subtle menu item only if user navigates cursor. */
         const bt_sprite_pack *pause_sp = bt_game_find_actor_sprite(g, 149u);
-        if (pause_sp && pause_sp->valid) {
-            uint32_t pf = bt_sprite_seq_frame(pause_sp, 0u, g->total_frames);
-            bt_sprite_blit(pause_sp, pf, g->fb, BT_FB_W, BT_FB_H, BT_FB_W / 2, 118, 1.35f, 0);
+        if (!pause_sp) pause_sp = find_sprite_by_name(g, "pause");
+        if (pause_sp && pause_sp->valid && pause_sp->frame_count > 0u) {
+            /* Settle on the full "Pause" slime frame (last frame of seq 0) instead of looping splat droplets */
+            uint32_t pf = pause_sp->frame_count - 1u;
+            bt_sprite_blit(pause_sp, pf, g->fb, BT_FB_W, BT_FB_H, BT_FB_W / 2, 114, 1.0f, 0);
         } else {
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, 138, 104, "PAUSED", 120, 255, 90);
+            draw_bugtext_centered(g, BT_FB_W / 2, 122, "PAUSE", 0.56f, 0);
         }
-        bt_draw_rect_alpha(g->fb, BT_FB_W, BT_FB_H, 0, BT_FB_H - 22, BT_FB_W, 20, 8, 12, 24, 165);
-        for (int pi = 0; pi < 4; ++pi) {
-            int x = k_pause_x[pi];
-            int y = BT_FB_H - 16;
-            int sel = (pi == g->pause_cursor);
-            if (sel) {
-                bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x - 8, y, ">", 255, 255, 80);
-            }
-            bt_draw_text_shadow(g->fb, BT_FB_W, BT_FB_H, x, y, k_pause_items[pi],
-                                sel ? 255 : 195, sel ? 255 : 210, sel ? 110 : 225);
+        if (g->pause_cursor != 0) {
+            static const char *const k_pause_items[4] = {
+                "RESUME", "OPTIONS", "RESTART", "TITLE"
+            };
+            draw_bugtext_centered(g, BT_FB_W / 2, BT_FB_H - 18, k_pause_items[g->pause_cursor & 3], 0.34f, 0);
         }
     }
 }
