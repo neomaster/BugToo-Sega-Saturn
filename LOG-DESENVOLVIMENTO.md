@@ -382,3 +382,23 @@
   - **Auditoria visual pós-fix (`bosses_sheet_v7_after.png`)**: `6/6` arenas de chefes limpas, **0** barras flutuantes fantasma em `SPACEBOS` (`en=10 → 2`, `miss=0`).
   - **Nota de auditoria**: em `audit_sprint15`, `GARDEN1 (3)` reportou `gnd=0` (`pos=(9696,192,1696)`) junto com `FALLING2 (33)` e `BONUS1..6 (62..67)` (fases de queda livre/bônus); `GARDEN1` mantida para investigação dedicada caso necessário.
   - **REA PE-imports v18** (`docs/rea-bugtoo-pe-imports-v18.json`): `ev_4e192f70cb6beb50c4f55ace855a3318497e98268d045154ecb6e49379837621` (`4` DLLs nativas Windows, `130` imports, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`, zero drift vs v17).
+
+---
+
+## §25 — Sprint 16: Spawn Aterrado 59/60 (`GARDEN1` + `BONUS1..6`) & Telas Saturn Autênticas (`LEVSCORE`/`CONTINUE`/`GAMEOVER`/`COMPLETE`/`PAUSE`)
+
+- **Correção de Spawn no Frame 1 (`72aec9c`, origem `spawn-fix` `321a082`)**:
+  - `src/core/game_state.c` e `tests/test_game_state.c`: **59/60** fases jogáveis `BMAP` agora nascem aterradas (`grounded=1`) no frame 1 — incluindo `GARDEN1` e `BONUS1..6` — sem regressões em `HAUNTED1` ou `DESERT1`; apenas `FALLING2` (lid `33`, queda livre intencional) permanece no ar.
+- **Telas Saturn Autênticas & Suíte `test_ui_screens` (`43f9167`, origem `ui-screens` `ee437b1`)**:
+  - `src/core/game_state.c`, `CMakeLists.txt` e novo teste `tests/test_ui_screens.c`:
+    - **`LEVSCORE`**: `bugship1.spr` + `bugtext.spr`.
+    - **`CONTINUE`**: `producer.spr` + `continue.spr` + `yesno.spr` + `cnumbers.spr`.
+    - **`GAMEOVER`**: `theend.spr` + `bugass.spr` completo (`320×174`).
+    - **`COMPLETE`**: fonte 3D verde-dourada biselada.
+    - **`PAUSE`**: `Pause.spr` em escala `1.0x` e sem barra inferior de debug.
+- **Verificação Pós-Integração na `main` (build limpo `--clean-first`)**:
+  - Build MSVC x64 Release `/MT /W4 /WX` (`--clean-first`): **55/55** alvos, **0** warnings (`build-static/bugtoo.exe`: `402.432` B, SHA-256 `CF92333E9722138EC23D812043ED6F2044E9BA83DAC48AD789F9E22BAD607E00`).
+  - **CTest**: **16/16** aprovados (`4.15 sec`, incluindo `test_ui_screens` em `0.08 sec`).
+  - **`btverify`**: `btverify: MK-81040 V1.000 (BUG TOO!): 97/97 checks passed, 11/11 audio tracks` / `btverify: BFF parsed 70/70, AVI headers 10/10`.
+  - **`bugtoo --check`**: `bugtoo --check: frames=143 mode=6 stages_loaded=4 stages_cleared=1 avis=2 prgbs=1 backs=4 bmaps=2 sprites=54 sfx=2 duckplay=1 apc=1 actr=23 score=1000`.
+  - **REA PE-imports v19** (`docs/rea-bugtoo-pe-imports-v19.json`, UTF-8 sem BOM): `ev_40addd295b5bc32700e53653b0f452940c55e2677d04ae03c92dab07668ff89c` (`4` DLLs nativas Windows, `130` imports, `0` delay imports, `imphash 7e882fee06e76067945ce7bd85483f5e`, zero drift vs v18).
